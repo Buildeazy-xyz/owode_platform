@@ -460,27 +460,51 @@ export const reconcile = async (days = 2) => {
 
 // Read-only: every deposit Wema shows on our customers' static accounts in the last `days` days,
 // for ÈÈRÀ 03 to match against what OWODE credited. Never credits anything.
+// Wema's reply shape isn't documented where we can read it, so we look for the list of transactions
+// wherever it sits, and log the reply's SHAPE once (field names and types only, never values).
+const pickRows = (d: any, depth = 0): any[] => {
+  if (!d || depth > 4) return []
+  if (Array.isArray(d)) return d.filter((x) => x && typeof x === 'object')
+  if (typeof d !== 'object') return []
+  for (const k of ['staticAccountTransactionResponses', 'transactions', 'items', 'records', 'data', 'result', 'value', 'Data', 'Value']) {
+    if (d[k] != null) { const r = pickRows(d[k], depth + 1); if (r.length) return r }
+  }
+  for (const v of Object.values(d)) if (v && typeof v === 'object') { const r = pickRows(v, depth + 1); if (r.length) return r }
+  return []
+}
+const shapeOf = (d: any, depth = 0): any => {
+  if (Array.isArray(d)) return d.length ? [shapeOf(d[0], depth + 1)] : []
+  if (d && typeof d === 'object' && depth < 4) return Object.fromEntries(Object.entries(d).slice(0, 30).map(([k, v]) => [k, shapeOf(v, depth + 1)]))
+  return d === null ? 'null' : typeof d
+}
+const field = (r: any, names: string[]) => { for (const n of names) { const k = Object.keys(r).find((x) => x.toLowerCase() === n.toLowerCase()); if (k && r[k] != null && r[k] !== '') return r[k] } return null }
+let loggedShape = false
+
 export const wemaDeposits = async (days = 7) => {
-  if (!alatpayConfigured()) return { connected: false, wallets: 0, deposits: [] as any[], errors: 0 }
+  if (!alatpayConfigured()) return { connected: false, wallets: 0, deposits: [] as any[], errors: 0, returned: 0 }
   const since = Date.now() - days * 86400_000
   // Newest 300 wallets per check (one Wema call each); the result is cached for 5 minutes by the caller.
   const users = await prisma.user.findMany({ where: { alatpayWalletId: { not: null } }, orderBy: { createdAt: 'desc' }, take: 300, select: { id: true, alatpayWalletId: true, alatpayAccountNumber: true } })
   const deposits: { userId: string; accountNumber: string | null; amount: number; at: string; wemaId: string }[] = []
-  let errors = 0
+  let errors = 0, returned = 0
   for (const u of users) {
     try {
       const res = await walletCall((c) => c.get('/alatpay-wallet/api/v1/staticaccount/collectionhistory', {
         params: { StaticAccountId: u.alatpayWalletId, PageNumber: 1, Limit: 50, PageSize: 50 },
       }))
-      const rows: any[] = res.data?.staticAccountTransactionResponses || res.data?.data?.staticAccountTransactionResponses || []
+      if (!loggedShape) { loggedShape = true; console.log('[eera] Wema collection history reply shape:', JSON.stringify(shapeOf(res.data)).slice(0, 800)) }
+      const rows = pickRows(res.data)
+      returned += rows.length
       for (const r of rows) {
-        const when = new Date(r.transactionDate).getTime()
+        const when = new Date(field(r, ['transactionDate', 'dateCreated', 'createdAt', 'createdOn', 'date', 'settledAt']) as any).getTime()
         if (!(when >= since)) continue
-        deposits.push({ userId: u.id, accountNumber: u.alatpayAccountNumber, amount: Math.round(Number(r.amount) * 100) / 100, at: new Date(when).toISOString(), wemaId: String(r.staticAccountTransactionId || r.id || when) })
+        const amount = Math.round(Number(field(r, ['amount', 'transactionAmount', 'amountPaid'])) * 100) / 100
+        if (!(amount > 0)) continue
+        deposits.push({ userId: u.id, accountNumber: u.alatpayAccountNumber, amount, at: new Date(when).toISOString(), wemaId: String(field(r, ['staticAccountTransactionId', 'transactionId', 'id', 'sessionId', 'reference']) || when) })
       }
     } catch {
       errors++
     }
   }
-  return { connected: true, wallets: users.length, deposits, errors }
+  return { connected: true, wallets: users.length, deposits, errors, returned }
 }

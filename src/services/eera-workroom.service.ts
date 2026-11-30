@@ -34,7 +34,7 @@ export async function buildWorkroom(days = 7) {
     prisma.paymentEvent.findMany({ where: { createdAt: { gte: since }, status: { notIn: ['IGNORED'] } }, select: { eventId: true, accountNumber: true, amount: true, feeAmount: true, status: true, note: true, userId: true, transactionId: true, createdAt: true } }),
     prisma.ajoCycle.findMany({ where: { status: 'COMPLETED', completedAt: { gte: new Date(Date.now() - 14 * DAY) } }, select: { recipientId: true, completedAt: true } }),
     prisma.ajoMember.findMany({ where: { payoutReceived: false, group: { isActive: true } }, select: { userId: true } }),
-    wemaDeposits(days).catch(() => ({ connected: false, wallets: 0, deposits: [] as any[], errors: 1 })),
+    wemaDeposits(days).catch(() => ({ connected: false, wallets: 0, deposits: [] as any[], errors: 1, returned: 0 })),
   ])
 
   const byId = new Map(users.map((u) => [u.id, u]))
@@ -97,7 +97,7 @@ export async function buildWorkroom(days = 7) {
   const data = {
     generated_at: new Date().toISOString(), timezone: TZ, days,
     finance: {
-      wema: { connected: wema.connected, wallets: wema.wallets, errors: wema.errors },
+      wema: { connected: wema.connected, wallets: wema.wallets, errors: wema.errors, listed: wema.deposits.length, returned: wema.returned },
       bank, ledger,
       money_owed_to_customers: users.reduce((s, u) => s + (u.wallet?.balance || 0), 0),
     },
