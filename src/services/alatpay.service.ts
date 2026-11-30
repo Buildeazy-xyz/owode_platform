@@ -457,3 +457,30 @@ export const reconcile = async (days = 2) => {
   }
   return { wallets: users.length, deposits: checked, notCredited: missing.filter(m => !m.error).length, problems: missing }
 }
+
+// Read-only: every deposit Wema shows on our customers' static accounts in the last `days` days,
+// for ÈÈRÀ 03 to match against what OWODE credited. Never credits anything.
+export const wemaDeposits = async (days = 7) => {
+  if (!alatpayConfigured()) return { connected: false, wallets: 0, deposits: [] as any[], errors: 0 }
+  const since = Date.now() - days * 86400_000
+  // Newest 300 wallets per check (one Wema call each); the result is cached for 5 minutes by the caller.
+  const users = await prisma.user.findMany({ where: { alatpayWalletId: { not: null } }, orderBy: { createdAt: 'desc' }, take: 300, select: { id: true, alatpayWalletId: true, alatpayAccountNumber: true } })
+  const deposits: { userId: string; accountNumber: string | null; amount: number; at: string; wemaId: string }[] = []
+  let errors = 0
+  for (const u of users) {
+    try {
+      const res = await walletCall((c) => c.get('/alatpay-wallet/api/v1/staticaccount/collectionhistory', {
+        params: { StaticAccountId: u.alatpayWalletId, PageNumber: 1, Limit: 50, PageSize: 50 },
+      }))
+      const rows: any[] = res.data?.staticAccountTransactionResponses || res.data?.data?.staticAccountTransactionResponses || []
+      for (const r of rows) {
+        const when = new Date(r.transactionDate).getTime()
+        if (!(when >= since)) continue
+        deposits.push({ userId: u.id, accountNumber: u.alatpayAccountNumber, amount: Math.round(Number(r.amount) * 100) / 100, at: new Date(when).toISOString(), wemaId: String(r.staticAccountTransactionId || r.id || when) })
+      }
+    } catch {
+      errors++
+    }
+  }
+  return { connected: true, wallets: users.length, deposits, errors }
+}

@@ -5,6 +5,7 @@ import { Router, Request, Response } from 'express'
 import crypto from 'crypto'
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit'
 import { buildReport } from '../services/eera.service'
+import { buildWorkroom } from '../services/eera-workroom.service'
 import { protect } from '../middleware/auth.middleware'
 import { prisma } from '../config/database'
 
@@ -27,6 +28,19 @@ router.get('/report', limiter, async (req: Request, res: Response) => {
   } catch (e: any) {
     console.log('eera report error:', e?.message)
     res.status(500).json({ success: false, message: 'Could not build the report' })
+  }
+})
+
+// ÈÈRÀ 03 / 04 / 05 read OWODE's real records here (same key, same rules: read-only, no phone/BVN/account numbers).
+router.get('/workroom', limiter, async (req: Request, res: Response) => {
+  if ((process.env.EERA_REPORTS_KEY || '').length < 32) { res.status(404).json({ success: false, message: 'Not found' }); return }
+  if (!keyOk(String(req.header('x-eera-reports-key') || ''))) { res.status(401).json({ success: false, message: 'Invalid reports key' }); return }
+  try {
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ success: true, data: await buildWorkroom(Number(req.query.days) || 7) })
+  } catch (e: any) {
+    console.log('eera workroom error:', e?.message)
+    res.status(500).json({ success: false, message: 'Could not build the workroom data' })
   }
 })
 
