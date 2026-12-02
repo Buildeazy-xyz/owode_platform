@@ -415,3 +415,46 @@ model CashWithdrawal {
   @@index([status])
   @@index([saverId])
 }
+
+// An agent's working day: "Start my day" (selfie + where) to "End my day".
+// Created by prisma/sql/20261203_agent_shifts.sql.
+model AgentShift {
+  id          String    @id @default(uuid())
+  agentId     String
+  day         String    // Lagos date, YYYY-MM-DD
+  startedAt   DateTime  @default(now())
+  startLat    Float?
+  startLng    Float?
+  startAcc    Float?
+  selfieMime  String?
+  selfieData  Bytes?
+  endedAt     DateTime?
+  endLat      Float?
+  endLng      Float?
+  endAcc      Float?
+  endNote     String?
+  trackingOn  Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  pings       AgentPing[]
+
+  @@unique([agentId, day])
+  @@index([day])
+}
+
+// Where an agent was during their day (only between start and end).
+model AgentPing {
+  id        String   @id @default(uuid())
+  shiftId   String
+  agentId   String
+  latitude  Float
+  longitude Float
+  accuracy  Float?
+  at        DateTime
+  createdAt DateTime @default(now())
+
+  shift     AgentShift @relation(fields: [shiftId], references: [id])
+
+  @@index([shiftId, at])
+  @@index([agentId, at])
+}

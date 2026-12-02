@@ -1,4 +1,5 @@
 // Adds the Owodeexpress tables to the LIVE database in one transaction.
+// Runs every file in prisma/sql in order (each is safe to run again).
 // Run it BEFORE deploying the code that uses them (database first, then code).
 //   cd ~/Documents/owode/owode-platform && export $(grep -v '^#' .env | grep DATABASE_URL | xargs) && npx tsx scripts/field-tables.ts
 // It only creates new tables; it never changes or deletes existing data. Safe to run twice.
@@ -6,12 +7,13 @@ import { Client } from 'pg'
 import * as fs from 'fs'
 import * as path from 'path'
 
-const TABLES = ['CashSaver', 'CashHandover', 'CashCollection', 'FieldVisit', 'CashWithdrawal']
+const TABLES = ['CashSaver', 'CashHandover', 'CashCollection', 'FieldVisit', 'CashWithdrawal', 'AgentShift', 'AgentPing']
 
 const main = async () => {
   const url = process.env.DATABASE_URL
   if (!url) { console.error('DATABASE_URL is not set'); process.exit(1) }
-  const sql = fs.readFileSync(path.join(__dirname, '../prisma/sql/20261202_field_agents.sql'), 'utf8')
+  const dir = path.join(__dirname, '../prisma/sql')
+  const sql = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n')
   const db = new Client({ connectionString: url })
   await db.connect()
   try {

@@ -27,6 +27,10 @@ router.post('/visits', protect, run((req) => F.recordNoPayment(uid(req), req.bod
 router.get('/cash', protect, run((req) => F.cashInHand(uid(req))))
 router.post('/handovers', protect, run((req) => F.submitHandover(uid(req), req.body), 201))
 router.post('/withdrawals', protect, run((req) => F.requestWithdrawal(uid(req), req.body), 201))
+router.get('/shift', protect, run((req) => F.myShift(uid(req))))
+router.post('/shift/start', protect, run((req) => F.startShift(uid(req), req.body), 201))
+router.post('/shift/end', protect, run((req) => F.endShift(uid(req), req.body)))
+router.post('/shift/pings', protect, run((req) => F.addPings(uid(req), req.body)))
 
 // ----- the saver, from their OWODE Alajo account -----
 router.get('/my-cash', protect, run((req) => F.myCash(uid(req))))
@@ -41,5 +45,8 @@ router.post('/admin/handovers/:id/review', protect, run((req) => F.reviewHandove
 router.post('/admin/withdrawals/:id/review', protect, run((req) => F.reviewWithdrawal(uid(req), req.params.id, req.body)))
 router.post('/admin/collections/:id/resolve', protect, run((req) => F.resolveCollection(uid(req), req.params.id, req.body)))
 router.post('/admin/savers/:id/move', protect, run((req) => F.moveSaver(uid(req), req.params.id, req.body)))
+router.get('/admin/day', protect, run((req) => F.adminDay(uid(req), req.query.date as string)))
+router.get('/admin/agents/:id/day', protect, run((req) => F.adminAgentDay(uid(req), req.params.id, req.query.date as string)))
+router.get('/admin/shifts/:id/selfie', protect, run((req) => F.shiftSelfie(uid(req), req.params.id)))
 
 export default router

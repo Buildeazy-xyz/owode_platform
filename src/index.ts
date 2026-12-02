@@ -19,6 +19,7 @@ import cronRoutes from './routes/cron.routes'
 import alatpayRoutes from './routes/alatpay.routes'
 import eeraRoutes from './routes/eera.routes'
 import fieldRoutes from './routes/field.routes'
+import { startFieldReports } from './services/field-report.service'
 import { checkJwtSecretAtStartup } from './config/jwt'
 import { shieldContext } from './services/shield.service'
 const app = express()
@@ -82,6 +83,7 @@ app.get('/health', async (req, res) => {
 
 checkJwtSecretAtStartup()
 const PORT = process.env.PORT || 3000
+startFieldReports()
 app.listen(PORT, () => {
   console.log(`✅ OWODE Server running on port ${PORT}`)
 })

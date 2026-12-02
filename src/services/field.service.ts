@@ -142,6 +142,105 @@ const tellSaver = async (userId: string, title: string, push: string, sms: strin
   }
 }
 
+// ---------- the agent's working day ----------
+// "Start my day" needs a selfie and a location; "End my day" a location. Payments and
+// visits can only be recorded while the day is open. The live trail (pings) is only
+// accepted between start and end.
+export const todayKey = () => lagosDate()
+
+const shiftView = (sh: any) =>
+  sh
+    ? {
+        id: sh.id, day: sh.day, startedAt: sh.startedAt, endedAt: sh.endedAt,
+        start: sh.startLat != null ? { latitude: sh.startLat, longitude: sh.startLng, accuracy: sh.startAcc } : null,
+        end: sh.endLat != null ? { latitude: sh.endLat, longitude: sh.endLng, accuracy: sh.endAcc } : null,
+        trackingOn: sh.trackingOn, hasSelfie: !!sh.selfieMime,
+      }
+    : null
+
+const openShiftOrThrow = async (agentId: string) => {
+  const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId, day: todayKey() } } })
+  if (!sh) throw new FieldError('Start your day first: tap “Start my day” on the home screen.', 409)
+  if (sh.endedAt) throw new FieldError('You ended your day. Tap “Resume my day” to record more.', 409)
+  return sh
+}
+
+const photoFrom = (v: unknown, what: string, max = 2 * 1024 * 1024) => {
+  const str = String(v || '')
+  const m = /^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i.exec(str)
+  const raw = m ? m[2] : str
+  const name = what.replace(/^a /, '')
+  if (!raw || !/^[A-Za-z0-9+/=\s]+$/.test(raw)) throw new FieldError(`Take ${what}`)
+  const buf = Buffer.from(raw, 'base64')
+  if (buf.length < 1000) throw new FieldError(`The ${name} did not come through. Take it again.`)
+  if (buf.length > max) throw new FieldError(`The ${name} is too large`)
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50
+  const isWebp = buf.slice(8, 12).toString() === 'WEBP'
+  if (!isJpeg && !isPng && !isWebp) throw new FieldError(`The ${name} must be a photo`)
+  return { mime: isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg', buf }
+}
+
+export const myShift = async (agentUserId: string) => {
+  const agent = await requireAgent(agentUserId)
+  const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day: todayKey() } } })
+  return { today: shiftView(sh) }
+}
+
+export const startShift = async (agentUserId: string, b: any) => {
+  const agent = await requireAgent(agentUserId)
+  const loc = where(b)
+  if (loc.latitude == null || loc.longitude == null) throw new FieldError('Turn on location to start your day', 400)
+  const day = todayKey()
+  const existing = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day } } })
+  if (existing && !existing.endedAt) return { today: shiftView(existing), already: true }
+  if (existing && existing.endedAt) {
+    // Resuming the same day: keep the first start, clear the end.
+    const sh = await prisma.agentShift.update({ where: { id: existing.id }, data: { endedAt: null, endLat: null, endLng: null, endAcc: null, endNote: null } })
+    return { today: shiftView(sh), resumed: true }
+  }
+  const selfie = photoFrom(b?.selfie, 'a selfie')
+  try {
+    const sh = await prisma.agentShift.create({
+      data: { agentId: agent.id, day, startLat: loc.latitude, startLng: loc.longitude, startAcc: loc.accuracy, selfieMime: selfie.mime, selfieData: selfie.buf },
+    })
+    return { today: shiftView(sh) }
+  } catch (e: any) {
+    if (e?.code === 'P2002') return { today: shiftView(await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day } } })), already: true }
+    throw e
+  }
+}
+
+export const endShift = async (agentUserId: string, b: any) => {
+  const agent = await requireAgent(agentUserId)
+  const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day: todayKey() } } })
+  if (!sh) throw new FieldError('You have not started today', 400)
+  if (sh.endedAt) return { today: shiftView(sh), already: true }
+  const loc = where(b)
+  const done = await prisma.agentShift.update({
+    where: { id: sh.id },
+    data: { endedAt: new Date(), endLat: loc.latitude, endLng: loc.longitude, endAcc: loc.accuracy, endNote: cleanText(b?.note, 300), trackingOn: false },
+  })
+  return { today: shiftView(done) }
+}
+
+export const addPings = async (agentUserId: string, b: any) => {
+  const agent = await requireAgent(agentUserId)
+  const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day: todayKey() } } })
+  if (!sh) return { saved: 0, reason: 'no day started' }
+  const list: any[] = Array.isArray(b?.points) ? b.points.slice(0, 500) : []
+  const now = Date.now()
+  const endAt = sh.endedAt ? sh.endedAt.getTime() + 60_000 : now + 120_000
+  const rows = list
+    .map((p) => ({ ...where(p), at: new Date(p?.at) }))
+    .filter((p) => p.latitude != null && p.longitude != null && !isNaN(p.at.getTime()))
+    .filter((p) => p.at.getTime() >= sh.startedAt.getTime() - 60_000 && p.at.getTime() <= endAt)
+    .map((p) => ({ shiftId: sh.id, agentId: agent.id, latitude: p.latitude as number, longitude: p.longitude as number, accuracy: p.accuracy, at: p.at }))
+  if (rows.length) await prisma.agentPing.createMany({ data: rows })
+  if (b?.tracking !== undefined && !!b.tracking !== sh.trackingOn) await prisma.agentShift.update({ where: { id: sh.id }, data: { trackingOn: !!b.tracking } })
+  return { saved: rows.length }
+}
+
 // ---------- agent: home / today's list ----------
 const dueNow = (frequency: string, lastPaidAt: Date | null) => {
   if (!lastPaidAt) return true
@@ -192,7 +291,9 @@ export const agentHome = async (agentUserId: string) => {
   const rank = (x: any) => (x.paidToday ? 3 : x.noPaymentToday ? 2 : x.missedYesterday ? 0 : x.due ? 1 : 2.5)
   list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
 
+  const shift = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: agent.id, day: todayKey() } } })
   return {
+    shift: shiftView(shift),
     agent: { id: agent.id, name: agent.fullName, phone: agent.phone, hasPin: !!agent.transactionPin },
     today: { count: todayRows.length, total: round2(todayRows.reduce((t, r) => t + r.amount, 0)), noPayment: visitsToday.length, toVisit: list.filter((x) => !x.paidToday && !x.noPaymentToday && x.due).length },
     cashInHand: round2(inHand._sum.amount || 0), cashCount: inHand._count._all, cashSince: inHand._min.createdAt,
@@ -287,6 +388,7 @@ export const recordCollection = async (agentUserId: string, b: any) => {
     }
   }
   const s = await mySaver(agent.id, b?.saverId)
+  await openShiftOrThrow(agent.id)
   const amount = toAmount(b?.amount)
   if (amount > MAX_COLLECTION) throw new FieldError(`One payment can’t be more than ${naira(MAX_COLLECTION)}. Check the amount.`)
   const method = b?.method === 'bank_transfer' ? 'bank_transfer' : 'cash'
@@ -330,6 +432,7 @@ export const recordNoPayment = async (agentUserId: string, b: any) => {
     if (again && again.agentId === agent.id) return { id: again.id, repeated: true }
   }
   const s = await mySaver(agent.id, b?.saverId)
+  await openShiftOrThrow(agent.id)
   const reason = String(b?.reason || '')
   if (!NO_PAYMENT_REASONS[reason]) throw new FieldError('Pick a reason')
   const note = cleanText(b?.note, 200)
@@ -642,4 +745,109 @@ export const agentDetail = async (adminUserId: string, agentId: string) => {
     visits: visits.map((v) => ({ saver: nm.get(v.saverId), reason: NO_PAYMENT_REASONS[v.reason] || v.reason, note: v.note, at: v.createdAt, latitude: v.latitude, longitude: v.longitude })),
     handovers,
   }
+}
+
+// ---------- admin: agents' days ----------
+const dayRange = (day: string) => {
+  const start = new Date(day + 'T00:00:00+01:00')
+  return { gte: start, lt: new Date(start.getTime() + DAY) }
+}
+const okDay = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : todayKey())
+const km = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
+  const R = 6371, rad = Math.PI / 180
+  const dLat = (b.latitude - a.latitude) * rad, dLng = (b.longitude - a.longitude) * rad
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(h))
+}
+const shiftSelect = { id: true, agentId: true, day: true, startedAt: true, startLat: true, startLng: true, startAcc: true, selfieMime: true, endedAt: true, endLat: true, endLng: true, endAcc: true, endNote: true, trackingOn: true }
+
+// Every agent's day: started, ended, hours, visits, collected, cash still held.
+export const daySummary = async (dayIn?: string) => {
+  const day = okDay(dayIn)
+  const range = dayRange(day)
+  const [agents, shifts, cols, visits, inHand] = await Promise.all([
+    prisma.user.findMany({ where: { role: 'AGENT', isActive: true }, select: { id: true, fullName: true, phone: true } }),
+    prisma.agentShift.findMany({ where: { day }, select: shiftSelect }),
+    prisma.cashCollection.groupBy({ by: ['agentId'], where: { createdAt: range, status: { not: 'VOIDED' } }, _sum: { amount: true }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
+    prisma.fieldVisit.groupBy({ by: ['agentId'], where: { createdAt: range }, _count: { _all: true }, _max: { createdAt: true } }),
+    prisma.cashCollection.groupBy({ by: ['agentId'], where: { method: 'cash', status: { not: 'VOIDED' }, handoverId: null }, _sum: { amount: true } }),
+  ])
+  const pingCounts = shifts.length
+    ? await prisma.agentPing.groupBy({ by: ['shiftId'], where: { shiftId: { in: shifts.map((x) => x.id) } }, _count: { _all: true }, _max: { at: true } })
+    : []
+  const S = new Map(shifts.map((x) => [x.agentId, x]))
+  const C2 = new Map(cols.map((x) => [x.agentId, x]))
+  const V = new Map(visits.map((x) => [x.agentId, x]))
+  const H = new Map(inHand.map((x) => [x.agentId, x]))
+  const P = new Map(pingCounts.map((x) => [x.shiftId, x]))
+  const rows = agents.map((a) => {
+    const sh = S.get(a.id), c = C2.get(a.id), v = V.get(a.id)
+    const seen = [c?._max.createdAt, v?._max.createdAt, sh ? P.get(sh.id)?._max.at : null, sh?.endedAt].filter(Boolean).map((d) => new Date(d as Date).getTime())
+    const lastSeen = seen.length ? Math.max(...seen) : null
+    const until = sh?.endedAt ? sh.endedAt.getTime() : lastSeen ?? (sh ? Date.now() : 0)
+    const hours = sh ? Math.max(0, Math.round(((until - sh.startedAt.getTime()) / 3_600_000) * 10) / 10) : 0
+    return {
+      agentId: a.id, name: a.fullName, phone: a.phone,
+      started: !!sh, startedAt: sh?.startedAt ?? null, endedAt: sh?.endedAt ?? null, shiftId: sh?.id ?? null,
+      start: sh && sh.startLat != null ? { latitude: sh.startLat, longitude: sh.startLng } : null,
+      end: sh && sh.endLat != null ? { latitude: sh.endLat, longitude: sh.endLng } : null,
+      hours, trackingOn: !!sh?.trackingOn, trailPoints: sh ? P.get(sh.id)?._count._all || 0 : 0,
+      payments: c?._count._all || 0, collected: round2(c?._sum.amount || 0), noPayment: v?._count._all || 0,
+      firstPaymentAt: c?._min.createdAt ?? null,
+      lastSeenAt: lastSeen ? new Date(lastSeen) : null,
+      cashInHand: round2(H.get(a.id)?._sum.amount || 0),
+    }
+  }).sort((x, y) => Number(y.started) - Number(x.started) || (x.startedAt?.getTime() ?? 0) - (y.startedAt?.getTime() ?? 0))
+  return {
+    day,
+    totals: {
+      agents: rows.length, started: rows.filter((r) => r.started).length, ended: rows.filter((r) => r.endedAt).length,
+      collected: round2(rows.reduce((t, r) => t + r.collected, 0)), payments: rows.reduce((t, r) => t + r.payments, 0),
+      cashInHand: round2(rows.reduce((t, r) => t + r.cashInHand, 0)),
+    },
+    agents: rows,
+  }
+}
+
+export const adminDay = async (adminUserId: string, day?: string) => {
+  await requireAdmin(adminUserId)
+  return daySummary(day)
+}
+
+// One agent's day for the map: start, trail, every payment and visit, end.
+export const adminAgentDay = async (adminUserId: string, agentId: string, dayIn?: string) => {
+  await requireAdmin(adminUserId)
+  const day = okDay(dayIn)
+  const range = dayRange(day)
+  const a = await prisma.user.findUnique({ where: { id: String(agentId || '') }, select: { id: true, fullName: true, phone: true, role: true } })
+  if (!a || a.role !== 'AGENT') throw new FieldError('Agent not found', 404)
+  const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId: a.id, day } }, select: shiftSelect })
+  const [pings, cols, visits] = await Promise.all([
+    sh ? prisma.agentPing.findMany({ where: { shiftId: sh.id }, orderBy: { at: 'asc' }, take: 3000, select: { latitude: true, longitude: true, accuracy: true, at: true } }) : Promise.resolve([]),
+    prisma.cashCollection.findMany({ where: { agentId: a.id, createdAt: range }, orderBy: { createdAt: 'asc' } }),
+    prisma.fieldVisit.findMany({ where: { agentId: a.id, createdAt: range }, orderBy: { createdAt: 'asc' } }),
+  ])
+  const saverIds = [...new Set([...cols.map((c) => c.saverId), ...visits.map((v) => v.saverId)])]
+  const sv = await prisma.cashSaver.findMany({ where: { id: { in: saverIds } }, select: { id: true, userId: true } })
+  const su = await prisma.user.findMany({ where: { id: { in: sv.map((x) => x.userId) } }, select: { id: true, fullName: true } })
+  const nm = new Map(sv.map((x) => [x.id, su.find((u) => u.id === x.userId)?.fullName || 'Saver']))
+  let distance = 0
+  for (let i = 1; i < pings.length; i++) distance += km(pings[i - 1], pings[i])
+  return {
+    day, agent: { id: a.id, name: a.fullName, phone: a.phone },
+    shift: shiftView(sh),
+    distanceKm: Math.round(distance * 10) / 10,
+    trail: pings,
+    stops: [
+      ...cols.map((c) => ({ kind: 'payment', saver: nm.get(c.saverId), amount: c.amount, status: c.status, at: c.createdAt, latitude: c.latitude, longitude: c.longitude })),
+      ...visits.map((v) => ({ kind: 'no_payment', saver: nm.get(v.saverId), reason: NO_PAYMENT_REASONS[v.reason] || v.reason, at: v.createdAt, latitude: v.latitude, longitude: v.longitude })),
+    ].sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime()),
+  }
+}
+
+export const shiftSelfie = async (adminUserId: string, shiftId: string) => {
+  await requireAdmin(adminUserId)
+  const sh = await prisma.agentShift.findUnique({ where: { id: String(shiftId || '') }, select: { selfieMime: true, selfieData: true } })
+  if (!sh || !sh.selfieData) throw new FieldError('No selfie', 404)
+  return { mime: sh.selfieMime || 'image/jpeg', data: Buffer.from(sh.selfieData).toString('base64') }
 }
