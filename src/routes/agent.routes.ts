@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express'
-import { assignAgentRole, agentCreditMember, getAllMembers, getAgentSummary } from '../services/agent.service'
+import { assignAgentRole, getAgentSummary } from '../services/agent.service'
 import { protect } from '../middleware/auth.middleware'
 
 const router = Router()
@@ -30,51 +30,14 @@ router.post('/assign', protect, async (req: any, res: Response) => {
   }
 })
 
-// POST /api/agent/collect — agent credits a member wallet
-router.post('/collect', protect, async (req: any, res: Response) => {
-  try {
-    const { memberId, amount, description } = req.body
-
-    if (!memberId || !amount || !description) {
-      res.status(400).json({
-        success: false,
-        message: 'memberId, amount and description are required'
-      })
-      return
-    }
-
-    const result = await agentCreditMember({
-      agentId: req.user.userId,
-      memberId,
-      amount,
-      description
-    })
-
-    res.status(200).json({
-      success: true,
-      message: 'Member wallet credited successfully',
-      data: result
-    })
-
-  } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message })
-  }
+// POST /api/agent/collect and GET /api/agent/members are retired.
+// They let an agent put cash straight into a customer's wallet (as if it had reached the bank)
+// and showed every customer's phone to any agent. Agent cash is now a record only: /api/field.
+router.post('/collect', protect, (req: any, res: Response) => {
+  res.status(410).json({ success: false, message: 'Agent cash is now recorded in Owodeexpress and never changes a wallet.' })
 })
-
-// GET /api/agent/members — get all contributors
-router.get('/members', protect, async (req: any, res: Response) => {
-  try {
-    if (req.user.role !== 'AGENT' && req.user.role !== 'ADMIN') {
-      res.status(403).json({ success: false, message: 'Unauthorized' })
-      return
-    }
-
-    const members = await getAllMembers()
-    res.status(200).json({ success: true, data: members })
-
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: 'Something went wrong' })
-  }
+router.get('/members', protect, (req: any, res: Response) => {
+  res.status(410).json({ success: false, message: 'Use Owodeexpress (/api/field) for an agent’s savers.' })
 })
 
 // GET /api/agent/summary — get agent collection summary

@@ -14,6 +14,13 @@ const main = async () => {
   out.defaultRecords = await prisma.defaultRecord.findMany()
   out.guaranteePools = await prisma.guaranteePool.findMany()
   out.paymentEvents = await prisma.paymentEvent.findMany()
+  // Owodeexpress records (skipped quietly before their tables exist). Slip photos are left out to keep the file small.
+  const opt = async (f: () => Promise<any[]>) => { try { return await f() } catch { return [] } }
+  out.cashSavers = await opt(() => prisma.cashSaver.findMany())
+  out.cashCollections = await opt(() => prisma.cashCollection.findMany())
+  out.fieldVisits = await opt(() => prisma.fieldVisit.findMany())
+  out.cashHandovers = await opt(() => prisma.cashHandover.findMany({ omit: { slipData: true } } as any))
+  out.cashWithdrawals = await opt(() => prisma.cashWithdrawal.findMany())
   const f = `../backups/owode-data-${new Date().toISOString().slice(0,16).replace(/[:T-]/g,'')}.json`
   fs.writeFileSync(f, JSON.stringify(out, null, 2))
   for (const k of Object.keys(out)) console.log(' ', k, out[k].length)

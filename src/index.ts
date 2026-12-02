@@ -18,6 +18,7 @@ import userAjoRoutes from './routes/user-ajo.routes'
 import cronRoutes from './routes/cron.routes'
 import alatpayRoutes from './routes/alatpay.routes'
 import eeraRoutes from './routes/eera.routes'
+import fieldRoutes from './routes/field.routes'
 import { checkJwtSecretAtStartup } from './config/jwt'
 import { shieldContext } from './services/shield.service'
 const app = express()
@@ -62,6 +63,7 @@ app.use('/api/cron', cronRoutes)
 app.use('/api/user-ajo', userAjoRoutes)
 app.use('/api/alatpay', alatpayRoutes)
 app.use('/api/eera', eeraRoutes)
+app.use('/api/field', fieldRoutes)
 
 app.get('/health', (req, res) => {
   res.json({ status: 'healthy', timestamp: new Date().toISOString() })

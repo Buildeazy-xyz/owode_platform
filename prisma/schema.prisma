@@ -279,3 +279,139 @@ model PaymentEvent {
   @@index([status])
   @@index([accountNumber])
 }
+
+// ---------------------------------------------------------------------------
+// Owodeexpress (field agents). Cash collected by agents is a RECORD only:
+// it never touches Wallet, Transaction or any Alajo balance.
+// Tables are created by prisma/sql/20261202_field_agents.sql (not db push).
+// ---------------------------------------------------------------------------
+
+// A contributor looked after by an agent. userId is the contributor's OWODE account.
+model CashSaver {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  agentId       String
+  planAmount    Float
+  frequency     String   @default("daily") // daily | weekly | monthly
+  address       String?
+  occupation    String?
+  area          String?
+  bankName      String?
+  accountNumber String?
+  accountName   String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  collections   CashCollection[]
+  visits        FieldVisit[]
+  withdrawals   CashWithdrawal[]
+
+  @@index([agentId])
+}
+
+// One cash (or transfer-to-agent) payment recorded by an agent at a visit.
+model CashCollection {
+  id             String    @id @default(uuid())
+  reference      String    @unique
+  clientId       String?   @unique // the app's own id, so a retry never records twice
+  saverId        String
+  agentId        String
+  amount         Float
+  method         String    @default("cash") // cash | bank_transfer
+  bankReference  String?
+  note           String?
+  latitude       Float?
+  longitude      Float?
+  accuracy       Float?
+  deviceTime     DateTime?
+  status         String    @default("RECORDED") // RECORDED | DISPUTED | VOIDED
+  disputeReason  String?
+  disputedAt     DateTime?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  resolutionNote String?
+  handoverId     String?
+  createdAt      DateTime  @default(now())
+
+  saver          CashSaver     @relation(fields: [saverId], references: [id])
+  handover       CashHandover? @relation(fields: [handoverId], references: [id])
+
+  @@index([agentId, createdAt])
+  @@index([saverId, createdAt])
+  @@index([handoverId])
+}
+
+// "Visited, no payment" with the reason the agent picked.
+model FieldVisit {
+  id        String   @id @default(uuid())
+  clientId  String?  @unique
+  saverId   String
+  agentId   String
+  outcome   String   @default("NO_PAYMENT")
+  reason    String
+  note      String?
+  latitude  Float?
+  longitude Float?
+  accuracy  Float?
+  createdAt DateTime @default(now())
+
+  saver     CashSaver @relation(fields: [saverId], references: [id])
+
+  @@index([agentId, createdAt])
+  @@index([saverId, createdAt])
+}
+
+// Cash an agent paid into the bank, with a photo of the slip, for an admin to confirm.
+model CashHandover {
+  id               String    @id @default(uuid())
+  reference        String    @unique
+  agentId          String
+  expectedAmount   Float
+  declaredAmount   Float
+  collectionCount  Int
+  bankName         String?
+  depositReference String?
+  slipMime         String?
+  slipData         Bytes?
+  status           String    @default("SUBMITTED") // SUBMITTED | CONFIRMED | REJECTED
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  reviewNote       String?
+  createdAt        DateTime  @default(now())
+
+  collections      CashCollection[]
+
+  @@index([agentId, createdAt])
+  @@index([status])
+}
+
+// A saver taking money out of their Cash Ajọ. OWODE pays it by bank transfer by hand.
+model CashWithdrawal {
+  id                  String    @id @default(uuid())
+  reference           String    @unique
+  saverId             String
+  agentId             String
+  amount              Float
+  commission          Float     @default(0)
+  payout              Float
+  cyclesCharged       Int       @default(0)
+  bankName            String
+  accountNumber       String
+  accountName         String
+  note                String?
+  status              String    @default("PENDING") // PENDING | APPROVED | PAID | REJECTED
+  firstApprovedBy     String?
+  firstApprovedAt     DateTime?
+  paidBy              String?
+  paidAt              DateTime?
+  rejectedBy          String?
+  rejectedAt          DateTime?
+  rejectReason        String?
+  createdAt           DateTime  @default(now())
+
+  saver               CashSaver @relation(fields: [saverId], references: [id])
+
+  @@index([status])
+  @@index([saverId])
+}
