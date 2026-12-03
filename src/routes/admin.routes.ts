@@ -66,9 +66,24 @@ router.get('/stats', protect, adminOnly, async (req: any, res: Response) => {
       _count: true
     })
 
+    // Money in and out for each Lagos day over the last 14 days (successful only).
+    const flowRows = await prisma.$queryRaw<{ day: string; type: string; total: number }[]>`
+      SELECT to_char(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Lagos', 'YYYY-MM-DD') AS day,
+             "type"::text AS type,
+             COALESCE(SUM("amount"), 0)::float8 AS total
+      FROM "Transaction"
+      WHERE "status" = 'SUCCESS' AND "createdAt" >= NOW() - INTERVAL '15 days'
+      GROUP BY 1, 2`
+    const dailyFlow = Array.from({ length: 14 }, (_, i) => {
+      const day = new Date(Date.now() - (13 - i) * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' })
+      const sum = (t: string) => Number(flowRows.find((r) => r.day === day && r.type === t)?.total || 0)
+      return { day, credit: sum('CREDIT'), debit: sum('DEBIT') }
+    })
+
     res.status(200).json({
       success: true,
       data: {
+        dailyFlow,
         totalUsers,
         totalAgents,
         totalGroups,
