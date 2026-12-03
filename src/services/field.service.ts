@@ -737,7 +737,14 @@ export const agentDetail = async (adminUserId: string, agentId: string) => {
     prisma.fieldVisit.findMany({ where: { agentId: a.id }, orderBy: { createdAt: 'desc' }, take: 30 }),
     prisma.cashHandover.findMany({ where: { agentId: a.id }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, reference: true, expectedAmount: true, declaredAmount: true, collectionCount: true, status: true, reviewNote: true, createdAt: true } }),
   ])
-  const nm = new Map(savers.map((s) => [s.id, users.find((u) => u.id === s.userId)?.fullName || 'Saver']))
+  // Savers since moved to another agent keep their name on this agent's old records.
+  const movedIds = [...new Set([...recent.map((r) => r.saverId), ...visits.map((v) => v.saverId)])].filter((sid) => !savers.some((s) => s.id === sid))
+  const moved = movedIds.length ? await prisma.cashSaver.findMany({ where: { id: { in: movedIds } }, select: { id: true, userId: true } }) : []
+  const movedUsers = moved.length ? await prisma.user.findMany({ where: { id: { in: moved.map((m) => m.userId) } }, select: { id: true, fullName: true } }) : []
+  const nm = new Map<string, string>([
+    ...savers.map((s) => [s.id, users.find((u) => u.id === s.userId)?.fullName || 'Saver'] as [string, string]),
+    ...moved.map((m) => [m.id, movedUsers.find((u) => u.id === m.userId)?.fullName || 'Saver'] as [string, string]),
+  ])
   return {
     agent: a,
     savers: savers.map((s) => { const u = users.find((x) => x.id === s.userId); return { id: s.id, name: u?.fullName, phone: u?.phone, planAmount: s.planAmount, frequency: s.frequency, area: s.area, isActive: s.isActive, ...position(s.planAmount, money.get(s.id)!) } }),
