@@ -48,5 +48,6 @@ router.post('/admin/savers/:id/move', protect, run((req) => F.moveSaver(uid(req)
 router.get('/admin/day', protect, run((req) => F.adminDay(uid(req), req.query.date as string)))
 router.get('/admin/agents/:id/day', protect, run((req) => F.adminAgentDay(uid(req), req.params.id, req.query.date as string)))
 router.get('/admin/shifts/:id/selfie', protect, run((req) => F.shiftSelfie(uid(req), req.params.id)))
+router.get('/admin/map-config', protect, run((req) => F.mapConfig(uid(req))))
 
 export default router

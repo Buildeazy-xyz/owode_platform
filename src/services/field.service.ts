@@ -570,6 +570,13 @@ export const disputeCollection = async (userId: string, collectionId: string, re
 }
 
 // ---------- admin ----------
+// Map settings for the dashboard. The satellite key lives in Render (ARCGIS_API_KEY), never in code,
+// and is only handed to signed-in admins. Restrict the key to the dashboard's address in ArcGIS.
+export const mapConfig = async (adminUserId: string) => {
+  await requireAdmin(adminUserId)
+  return { arcgisKey: process.env.ARCGIS_API_KEY?.trim() || null }
+}
+
 export const adminOverview = async (adminUserId: string) => {
   await requireAdmin(adminUserId)
   const today = lagosMidnight(0)
