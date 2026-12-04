@@ -570,11 +570,14 @@ export const disputeCollection = async (userId: string, collectionId: string, re
 }
 
 // ---------- admin ----------
-// Map settings for the dashboard. The satellite key lives in Render (ARCGIS_API_KEY), never in code,
-// and is only handed to signed-in admins. Restrict the key to the dashboard's address in ArcGIS.
+// Map settings for the dashboard. Keys live in Render (GOOGLE_MAPS_API_KEY, optional ARCGIS_API_KEY),
+// never in code, and are only handed to signed-in admins. Restrict each key to the dashboard's address.
 export const mapConfig = async (adminUserId: string) => {
   await requireAdmin(adminUserId)
-  return { arcgisKey: process.env.ARCGIS_API_KEY?.trim() || null }
+  return {
+    googleMapsKey: process.env.GOOGLE_MAPS_API_KEY?.trim() || null,
+    arcgisKey: process.env.ARCGIS_API_KEY?.trim() || null,
+  }
 }
 
 export const adminOverview = async (adminUserId: string) => {
