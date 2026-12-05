@@ -1,10 +1,11 @@
-// Read-only data for ÈÈRÀ 03 (Finance), 04 (Growth) and 05 (Compliance) on OWODE's REAL records.
+// Read-only data for ÈÈRÀ 02 (Field), 03 (Finance), 04 (Growth) and 05 (Compliance) on OWODE's REAL records.
 // Customers appear as a short reference (C-1A2B3C) and first name + initial only.
 // Never sent: phone numbers, emails, BVN/NIN values, account numbers, PINs or raw bank payloads.
 // Nothing here writes to the database or to Wema.
 import { prisma } from '../config/database'
 import { shortName, kindOf } from './eera.service'
 import { wemaDeposits } from './alatpay.service'
+import { buildFieldFeed } from './eera-field.service'
 
 const DAY = 86400_000
 const TZ = 'Africa/Lagos'
@@ -102,6 +103,11 @@ export async function buildWorkroom(days = 7) {
       money_owed_to_customers: users.reduce((s, u) => s + (u.wallet?.balance || 0), 0),
     },
     customers,
+    // ÈÈRÀ 02 Field: Owodeexpress agents, their days, savers missed, cash held and hand-ins.
+    field: await buildFieldFeed(days).catch((e) => {
+      console.log('eera field feed error:', e?.message)
+      return { connected: false }
+    }),
   }
   cache = { at: Date.now(), days, data }
   return data
