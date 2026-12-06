@@ -18,6 +18,7 @@ import userAjoRoutes from './routes/user-ajo.routes'
 import cronRoutes from './routes/cron.routes'
 import alatpayRoutes from './routes/alatpay.routes'
 import eeraRoutes from './routes/eera.routes'
+import eeraPortalRoutes from './routes/eera-portal.routes'
 import fieldRoutes from './routes/field.routes'
 import { startFieldReports } from './services/field-report.service'
 import { checkJwtSecretAtStartup } from './config/jwt'
@@ -55,6 +56,8 @@ app.use('/api/ajo', ajoRoutes)
 app.use('/api/agent', agentRoutes)
 app.use('/api/kyc', kycRoutes)
 app.use('/api/notifications', notificationRoutes)
+// ÈÈRÀ pages in the admin dashboard (admins only; forwards to ÈÈRÀ with the server-held portal key).
+app.use('/api/admin/eera', eeraPortalRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/guaranteed-ajo', guaranteedAjoRoutes)
 app.use('/api/trust', trustRoutes)
