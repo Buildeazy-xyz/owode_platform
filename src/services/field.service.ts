@@ -158,6 +158,24 @@ const shiftView = (sh: any) =>
       }
     : null
 
+// Saved on the phone with no network, sent later ("queued"). It counts at the time it really happened, as long as
+// that was within the last 3 days and inside one of the agent's working days (between Start and End my day).
+const LATE_LIMIT_MS = 72 * 3600_000
+const lateTime = (b: any) => {
+  if (b?.queued !== true || !b?.deviceTime) return null
+  const t = new Date(b.deviceTime)
+  if (isNaN(t.getTime())) throw new FieldError('This saved item has no valid time. Tell OWODE.', 400)
+  const age = Date.now() - t.getTime()
+  if (age < 60_000) return null // it is now: the normal rules apply
+  if (age > LATE_LIMIT_MS) throw new FieldError('This was saved on the phone more than 3 days ago, so it can’t be sent now. Tell OWODE.', 400)
+  return t
+}
+const shiftCovering = async (agentId: string, t: Date) => {
+  const sh = await prisma.agentShift.findFirst({ where: { agentId, startedAt: { lte: t }, OR: [{ endedAt: null }, { endedAt: { gte: t } }] } })
+  if (!sh) throw new FieldError('This was saved at a time your working day wasn’t started, so it can’t be recorded. Tell OWODE.', 409)
+  return sh
+}
+
 const openShiftOrThrow = async (agentId: string) => {
   const sh = await prisma.agentShift.findUnique({ where: { agentId_day: { agentId, day: todayKey() } } })
   if (!sh) throw new FieldError('Start your day first: tap “Start my day” on the home screen.', 409)
@@ -388,7 +406,9 @@ export const recordCollection = async (agentUserId: string, b: any) => {
     }
   }
   const s = await mySaver(agent.id, b?.saverId)
-  await openShiftOrThrow(agent.id)
+  const late = lateTime(b)
+  if (late) await shiftCovering(agent.id, late)
+  else await openShiftOrThrow(agent.id)
   const amount = toAmount(b?.amount)
   if (amount > MAX_COLLECTION) throw new FieldError(`One payment can’t be more than ${naira(MAX_COLLECTION)}. Check the amount.`)
   const method = b?.method === 'bank_transfer' ? 'bank_transfer' : 'cash'
@@ -404,6 +424,7 @@ export const recordCollection = async (agentUserId: string, b: any) => {
           reference: newRef('CC'), clientId, saverId: s.id, agentId: agent.id, amount, method, bankReference,
           note: cleanText(b?.note, 200), ...where(b),
           deviceTime: dt && !isNaN(dt.getTime()) ? dt : null,
+          ...(late ? { createdAt: late } : {}),
         },
       })
     } catch (e: any) {
@@ -432,13 +453,15 @@ export const recordNoPayment = async (agentUserId: string, b: any) => {
     if (again && again.agentId === agent.id) return { id: again.id, repeated: true }
   }
   const s = await mySaver(agent.id, b?.saverId)
-  await openShiftOrThrow(agent.id)
+  const late = lateTime(b)
+  if (late) await shiftCovering(agent.id, late)
+  else await openShiftOrThrow(agent.id)
   const reason = String(b?.reason || '')
   if (!NO_PAYMENT_REASONS[reason]) throw new FieldError('Pick a reason')
   const note = cleanText(b?.note, 200)
   if (reason === 'other' && !note) throw new FieldError('Say what happened')
   try {
-    const v = await prisma.fieldVisit.create({ data: { clientId, saverId: s.id, agentId: agent.id, reason, note, ...where(b) } })
+    const v = await prisma.fieldVisit.create({ data: { clientId, saverId: s.id, agentId: agent.id, reason, note, ...where(b), ...(late ? { createdAt: late } : {}) } })
     return { id: v.id }
   } catch (e: any) {
     if (e?.code === 'P2002' && clientId) return { id: (await prisma.fieldVisit.findUnique({ where: { clientId } }))?.id, repeated: true }
