@@ -8,6 +8,7 @@ import { buildReport } from '../services/eera.service'
 import { buildWorkroom } from '../services/eera-workroom.service'
 import { protect } from '../middleware/auth.middleware'
 import { prisma } from '../config/database'
+import { signatureOk, sendSecret, checkInput, deliver, DeliverError } from '../services/eera-deliver.service'
 
 const router = Router()
 const limiter = rateLimit({ windowMs: 60_000, limit: 30, keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''), standardHeaders: true, legacyHeaders: false })
@@ -41,6 +42,27 @@ router.get('/workroom', limiter, async (req: Request, res: Response) => {
   } catch (e: any) {
     console.log('eera workroom error:', e?.message)
     res.status(500).json({ success: false, message: 'Could not build the workroom data' })
+  }
+})
+
+// ---------- ÈÈRÀ sends a message a person approved in its Approvals inbox ----------
+// Signed with EERA_SEND_SECRET (set the same value in ÈÈRÀ; 32+ characters). Not set = switched off.
+// ÈÈRÀ sends references only (A-xxxxxx agents, C-xxxxxx customers); OWODE finds the people and sends by SMS or app notification.
+const deliverLimiter = rateLimit({ windowMs: 60_000, limit: 30, keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''), standardHeaders: true, legacyHeaders: false, message: { success: false, message: 'Too many sends from ÈÈRÀ. Wait a minute.' } })
+router.post('/deliver', deliverLimiter, async (req: Request, res: Response) => {
+  if (sendSecret().length < 32) { res.status(404).json({ success: false, message: 'Not found' }); return }
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('')
+  if (!signatureOk(raw, String(req.header('x-eera-timestamp') || ''), String(req.header('x-eera-signature') || ''))) {
+    res.status(401).json({ success: false, message: 'Bad or old signature' }); return
+  }
+  try {
+    let body: any
+    try { body = JSON.parse(raw.toString('utf8')) } catch { throw new DeliverError(400, 'Send a JSON body.') }
+    res.json({ success: true, data: await deliver(checkInput(body)) })
+  } catch (e: any) {
+    if (e instanceof DeliverError) { res.status(e.status).json({ success: false, message: e.message }); return }
+    console.log('eera deliver error:', e?.message)
+    res.status(500).json({ success: false, message: 'Could not send the message' })
   }
 })
 

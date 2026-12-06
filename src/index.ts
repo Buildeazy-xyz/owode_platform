@@ -42,6 +42,8 @@ app.use(cors({
 // ALATPay webhook needs the exact raw bytes to check its signature, so it is
 // parsed as raw BEFORE the JSON parser runs (express.json then skips it).
 app.use('/api/alatpay/webhook', express.raw({ type: '*/*', limit: '1mb' }))
+// ÈÈRÀ's approved messages are signed over the exact bytes too.
+app.use('/api/eera/deliver', express.raw({ type: '*/*', limit: '256kb' }))
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true }))
 // OWODE Shield: remembers each request's network + phone id so security events sent to ÈÈRÀ 07 carry them.
