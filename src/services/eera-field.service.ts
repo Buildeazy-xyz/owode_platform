@@ -72,9 +72,9 @@ export async function buildFieldFeed(days = 7) {
       const sh = shifts.find((s) => s.agentId === a.id && s.day === key)
       const myCols = cols.filter((c) => c.agentId === a.id && inDay(c.createdAt))
       const myVisits = visits.filter((v) => v.agentId === a.id && inDay(v.createdAt))
-      // Daily savers who belonged to this agent and had joined before this day ended.
-      const dailyDue = savers.filter((s) => s.agentId === a.id && s.isActive && s.frequency === 'daily' && s.createdAt.getTime() < from)
       const touched = new Set([...myCols.map((c) => c.saverId), ...myVisits.map((v) => v.saverId)])
+      // Daily savers due: joined before this day, or joined this day and already paid or visited.
+      const dailyDue = savers.filter((s) => s.agentId === a.id && s.isActive && s.frequency === 'daily' && s.createdAt.getTime() < to && (s.createdAt.getTime() < from || touched.has(s.id)))
       const missed = dailyDue.filter((s) => !touched.has(s.id))
       if (!sh && !myCols.length && !myVisits.length && !dailyDue.length) continue
       const reasons: Record<string, number> = {}
