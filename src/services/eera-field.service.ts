@@ -26,23 +26,25 @@ export const FIELD_RULES = {
 }
 const REASONS: Record<string, string> = NO_PAYMENT_REASONS
 
-export async function buildFieldFeed(days = 7) {
+// onlyAgentId: just one agent's own work (for that agent's Ask ÈÈRÀ in Owodeexpress). Built fresh each time.
+export async function buildFieldFeed(days = 7, onlyAgentId?: string) {
   days = Math.min(Math.max(Math.trunc(days) || 7, 1), 14)
+  const mine = onlyAgentId ? { agentId: onlyAgentId } : {}
   const now = Date.now()
   const keys = Array.from({ length: days + 1 }, (_, i) => lagosDay(now - i * DAY)) // 0 = today … days
   const since = dayStart(keys[days])
 
   const [agents, savers, shifts, cols, visits, held, handovers, disputes, waiting, lastPaid] = await Promise.all([
-    prisma.user.findMany({ where: { role: 'AGENT' }, select: { id: true, fullName: true, isActive: true } }),
-    prisma.cashSaver.findMany({ select: { id: true, userId: true, agentId: true, frequency: true, isActive: true, createdAt: true, area: true } }),
-    prisma.agentShift.findMany({ where: { day: { in: keys } }, select: { id: true, agentId: true, day: true, startedAt: true, endedAt: true, trackingOn: true } }),
-    prisma.cashCollection.findMany({ where: { createdAt: { gte: since }, status: { not: 'VOIDED' } }, select: { saverId: true, agentId: true, amount: true, method: true, createdAt: true } }),
-    prisma.fieldVisit.findMany({ where: { createdAt: { gte: since } }, select: { saverId: true, agentId: true, reason: true, createdAt: true } }),
-    prisma.cashCollection.findMany({ where: { method: 'cash', status: { not: 'VOIDED' }, handoverId: null }, select: { agentId: true, amount: true, createdAt: true } }),
-    prisma.cashHandover.findMany({ where: { createdAt: { gte: since } }, orderBy: { createdAt: 'desc' }, select: { reference: true, agentId: true, expectedAmount: true, declaredAmount: true, collectionCount: true, status: true, createdAt: true, collections: { select: { createdAt: true } } } }),
-    prisma.cashCollection.groupBy({ by: ['agentId'], where: { status: 'DISPUTED' }, _count: { _all: true } }),
-    prisma.cashWithdrawal.groupBy({ by: ['agentId'], where: { status: { in: ['PENDING', 'APPROVED'] } }, _count: { _all: true } }),
-    prisma.cashCollection.groupBy({ by: ['saverId'], where: { status: { not: 'VOIDED' } }, _max: { createdAt: true } }),
+    prisma.user.findMany({ where: { role: 'AGENT', ...(onlyAgentId ? { id: onlyAgentId } : {}) }, select: { id: true, fullName: true, isActive: true } }),
+    prisma.cashSaver.findMany({ where: mine, select: { id: true, userId: true, agentId: true, frequency: true, isActive: true, createdAt: true, area: true } }),
+    prisma.agentShift.findMany({ where: { day: { in: keys }, ...mine }, select: { id: true, agentId: true, day: true, startedAt: true, endedAt: true, trackingOn: true } }),
+    prisma.cashCollection.findMany({ where: { createdAt: { gte: since }, status: { not: 'VOIDED' }, ...mine }, select: { saverId: true, agentId: true, amount: true, method: true, createdAt: true } }),
+    prisma.fieldVisit.findMany({ where: { createdAt: { gte: since }, ...mine }, select: { saverId: true, agentId: true, reason: true, createdAt: true } }),
+    prisma.cashCollection.findMany({ where: { method: 'cash', status: { not: 'VOIDED' }, handoverId: null, ...mine }, select: { agentId: true, amount: true, createdAt: true } }),
+    prisma.cashHandover.findMany({ where: { createdAt: { gte: since }, ...mine }, orderBy: { createdAt: 'desc' }, select: { reference: true, agentId: true, expectedAmount: true, declaredAmount: true, collectionCount: true, status: true, createdAt: true, collections: { select: { createdAt: true } } } }),
+    prisma.cashCollection.groupBy({ by: ['agentId'], where: { status: 'DISPUTED', ...mine }, _count: { _all: true } }),
+    prisma.cashWithdrawal.groupBy({ by: ['agentId'], where: { status: { in: ['PENDING', 'APPROVED'] }, ...mine }, _count: { _all: true } }),
+    prisma.cashCollection.groupBy({ by: ['saverId'], where: { status: { not: 'VOIDED' }, ...mine }, _max: { createdAt: true } }),
   ])
   const shiftIds = shifts.map((s) => s.id)
   const [pings, saverUsers] = await Promise.all([
