@@ -735,6 +735,24 @@ export const createAgent = async (adminUserId: string, b: any) => {
   return { id: u.id, name: fullName, phone, hadAccount: false }
 }
 
+// Switch an agent off (left OWODE, lost their phone) or back on. Off: they can't sign in or record anything
+// (every agent action checks this), and app notifications to them stop. Their savers, payments and cash
+// records all stay; move their savers to another agent, and get any cash they hold handed in.
+export const setAgentActive = async (adminUserId: string, agentId: string, b: any) => {
+  await requireAdmin(adminUserId)
+  const active = b?.active === true ? true : b?.active === false ? false : null
+  if (active === null) throw new FieldError('Say whether to switch the agent on or off')
+  const a = await prisma.user.findUnique({ where: { id: String(agentId || '') }, select: { id: true, fullName: true, role: true, isActive: true } })
+  if (!a || a.role !== 'AGENT') throw new FieldError('Agent not found', 404)
+  if (a.isActive !== active) await prisma.user.update({ where: { id: a.id }, data: { isActive: active, ...(active ? {} : { pushToken: null }) } })
+  const [held, savers] = await Promise.all([
+    prisma.cashCollection.aggregate({ where: { agentId: a.id, method: 'cash', status: { not: 'VOIDED' }, handoverId: null }, _sum: { amount: true } }),
+    prisma.cashSaver.count({ where: { agentId: a.id, isActive: true } }),
+  ])
+  console.log(`field: agent ${a.id} switched ${active ? 'on' : 'off'} by admin ${adminUserId}`)
+  return { id: a.id, name: a.fullName, isActive: active, changed: a.isActive !== active, cashInHand: round2(held._sum.amount || 0), savers }
+}
+
 export const agentDetail = async (adminUserId: string, agentId: string) => {
   await requireAdmin(adminUserId)
   const a = await prisma.user.findUnique({ where: { id: String(agentId || '') }, select: { id: true, fullName: true, phone: true, role: true, isActive: true } })

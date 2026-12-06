@@ -40,6 +40,7 @@ router.post('/my-cash/:id/dispute', protect, run((req) => F.disputeCollection(ui
 router.get('/admin/overview', protect, run((req) => F.adminOverview(uid(req))))
 router.post('/admin/agents', protect, run((req) => F.createAgent(uid(req), req.body), 201))
 router.get('/admin/agents/:id', protect, run((req) => F.agentDetail(uid(req), req.params.id)))
+router.post('/admin/agents/:id/active', protect, run((req) => F.setAgentActive(uid(req), req.params.id, req.body)))
 router.get('/admin/handovers/:id/slip', protect, run((req) => F.handoverSlip(uid(req), req.params.id)))
 router.post('/admin/handovers/:id/review', protect, run((req) => F.reviewHandover(uid(req), req.params.id, req.body)))
 router.post('/admin/withdrawals/:id/review', protect, run((req) => F.reviewWithdrawal(uid(req), req.params.id, req.body)))
