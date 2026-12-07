@@ -306,6 +306,8 @@ model CashSaver {
   collections   CashCollection[]
   visits        FieldVisit[]
   withdrawals   CashWithdrawal[]
+  cards         CardTransfer[]
+  fixes         SaverFix[]
 
   @@index([agentId])
 }
@@ -457,4 +459,48 @@ model AgentPing {
 
   @@index([shiftId, at])
   @@index([agentId, at])
+}
+
+// A saver's paper Ajo card brought into Owodeexpress: the agent snaps the card and says how many payments
+// are on it and the date of the last one. OWODE checks the photo; when approved, one payment record per
+// card payment is added (method "card", dated up to lastDate). Card records are never cash in hand.
+model CardTransfer {
+  id          String    @id @default(uuid())
+  reference   String    @unique
+  saverId     String
+  agentId     String
+  payments    Int
+  perPayment  Float
+  total       Float
+  firstDate   String // YYYY-MM-DD (Lagos)
+  lastDate    String // YYYY-MM-DD (Lagos)
+  photoMime   String?
+  photoData   Bytes?
+  note        String?
+  status      String    @default("SUBMITTED") // SUBMITTED | APPROVED | REJECTED
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  reviewNote  String?
+  createdAt   DateTime  @default(now())
+
+  saver       CashSaver @relation(fields: [saverId], references: [id])
+
+  @@index([saverId])
+  @@index([status])
+}
+
+// A name or phone number an agent corrected on one of their savers (old and new kept for OWODE).
+model SaverFix {
+  id        String   @id @default(uuid())
+  saverId   String
+  agentId   String
+  field     String // name | phone
+  oldValue  String?
+  newValue  String
+  createdAt DateTime @default(now())
+
+  saver     CashSaver @relation(fields: [saverId], references: [id])
+
+  @@index([agentId, createdAt])
+  @@index([saverId])
 }

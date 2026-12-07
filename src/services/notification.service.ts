@@ -10,6 +10,8 @@ export const sendSMS = async (data: { to: string; message: string }) => {
       console.log(`📱 SMS (not sent - Termii not configured): ${data.message}`)
       return { success: false, error: 'Termii not configured' }
     }
+    // Savers with no phone yet hold a placeholder like "nophone:…": never text it.
+    if (!/^\+?\d{10,15}$/.test(String(data.to || '').replace(/[\s-]/g, ''))) return { success: false, error: 'No phone number' }
     const formattedPhone = data.to.startsWith('0') ? '234' + data.to.slice(1) : data.to.replace(/^\+/, '')
     const response = await fetch('https://v4.api.termii.com/api/sms/send', {
       method: 'POST',

@@ -38,7 +38,7 @@ export async function buildFieldFeed(days = 7, onlyAgentId?: string) {
     prisma.user.findMany({ where: { role: 'AGENT', ...(onlyAgentId ? { id: onlyAgentId } : {}) }, select: { id: true, fullName: true, isActive: true } }),
     prisma.cashSaver.findMany({ where: mine, select: { id: true, userId: true, agentId: true, frequency: true, isActive: true, createdAt: true, area: true } }),
     prisma.agentShift.findMany({ where: { day: { in: keys }, ...mine }, select: { id: true, agentId: true, day: true, startedAt: true, endedAt: true, trackingOn: true } }),
-    prisma.cashCollection.findMany({ where: { createdAt: { gte: since }, status: { not: 'VOIDED' }, ...mine }, select: { saverId: true, agentId: true, amount: true, method: true, createdAt: true } }),
+    prisma.cashCollection.findMany({ where: { createdAt: { gte: since }, status: { not: 'VOIDED' }, method: { not: 'card' }, ...mine }, select: { saverId: true, agentId: true, amount: true, method: true, createdAt: true } }),
     prisma.fieldVisit.findMany({ where: { createdAt: { gte: since }, ...mine }, select: { saverId: true, agentId: true, reason: true, createdAt: true } }),
     prisma.cashCollection.findMany({ where: { method: 'cash', status: { not: 'VOIDED' }, handoverId: null, ...mine }, select: { agentId: true, amount: true, createdAt: true } }),
     prisma.cashHandover.findMany({ where: { createdAt: { gte: since }, ...mine }, orderBy: { createdAt: 'desc' }, select: { reference: true, agentId: true, expectedAmount: true, declaredAmount: true, collectionCount: true, status: true, createdAt: true, collections: { select: { createdAt: true } } } }),
