@@ -494,10 +494,16 @@ router.post('/login', async (req: Request, res: Response) => {
     // Admins get a second factor: password alone is not enough.
     if (result.user.role === 'ADMIN') {
       const code = genOtp()
-      adminOtpStore.set(result.user.id, { code, expires: Date.now() + 5 * 60 * 1000 })
+      adminOtpStore.set(result.user.id, { code, expires: Date.now() + 15 * 60 * 1000 })
       const termiiPhone = formatE164(result.user.phone, '+234').replace(/^\+/, '')
-      await sendOTPviaTermii(termiiPhone, `Your OWODE admin login code is ${code}. It expires in 5 minutes.`)
-      res.status(200).json({ success: true, requiresOtp: true, userId: result.user.id, message: 'Enter the code sent to your phone' })
+      const sms = await sendOTPviaTermii(termiiPhone, `Your OWODE admin login code is ${code}. It expires in 15 minutes. OWODE Digital Services Limited`)
+      if (!sms.success) console.error(`❌ Admin code SMS failed: ${sms.error}`)
+      const adminEmail = (await prisma.user.findUnique({ where: { id: result.user.id }, select: { email: true } }).catch(() => null))?.email
+      if (adminEmail) {
+        const em = await sendOTPviaEmail(adminEmail, code)
+        if (!em.success) console.error(`❌ Admin code email failed: ${em.error}`)
+      }
+      res.status(200).json({ success: true, requiresOtp: true, userId: result.user.id, message: 'Enter the code sent to your phone or email' })
       return
     }
 
