@@ -23,6 +23,7 @@ const main = async () => {
   out.cashWithdrawals = await opt(() => prisma.cashWithdrawal.findMany())
   out.cardTransfers = await opt(() => prisma.cardTransfer.findMany({ omit: { photoData: true } } as any))
   out.saverFixes = await opt(() => prisma.saverFix.findMany())
+  out.saverPhotos = await opt(() => prisma.saverPhoto.findMany({ omit: { data: true } } as any))
   const f = `../backups/owode-data-${new Date().toISOString().slice(0,16).replace(/[:T-]/g,'')}.json`
   fs.writeFileSync(f, JSON.stringify(out, null, 2))
   for (const k of Object.keys(out)) console.log(' ', k, out[k].length)

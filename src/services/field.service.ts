@@ -37,7 +37,12 @@ const lagosDate = (d: Date = new Date()) => d.toLocaleDateString('en-CA', { time
 // Lagos has no daylight saving, so midnight is always 00:00 +01:00.
 export const lagosMidnight = (daysAgo = 0) => new Date(new Date(lagosDate() + 'T00:00:00+01:00').getTime() - daysAgo * DAY)
 const shortDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Lagos' })
-const firstName = (s: string) => String(s || '').trim().split(/\s+/)[0] || 'your agent'
+// "AGENT MARY" → "Mary": a leading "Agent" in the account name is a title, not their name.
+const firstName = (s: string) => {
+  const w = String(s || '').trim().split(/\s+/).filter(Boolean)
+  const n = w.length > 1 && /^agent$/i.test(w[0]) ? w[1] : w[0]
+  return n ? n.charAt(0).toUpperCase() + n.slice(1).toLowerCase() : 'your agent'
+}
 const newRef = (prefix: string) => prefix + '-' + crypto.randomBytes(5).toString('base64').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 6).padEnd(6, 'X')
 
 export const normalizePhone = (phone: string): string => {
@@ -333,13 +338,14 @@ export const saverDetail = async (agentUserId: string, saverId: string) => {
   const agent = await requireAgent(agentUserId)
   const s = await mySaver(agent.id, saverId)
   const today = lagosMidnight(0)
-  const [u, money, recent, visits, wds, card] = await Promise.all([
+  const [u, money, recent, visits, wds, card, photo] = await Promise.all([
     prisma.user.findUnique({ where: { id: s.userId }, select: { fullName: true, phone: true, email: true, password: true } }),
     moneyFor([s.id]),
     prisma.cashCollection.findMany({ where: { saverId: s.id }, orderBy: { createdAt: 'desc' }, take: 40 }),
     prisma.fieldVisit.findMany({ where: { saverId: s.id }, orderBy: { createdAt: 'desc' }, take: 10 }),
     prisma.cashWithdrawal.findMany({ where: { saverId: s.id }, orderBy: { createdAt: 'desc' }, take: 10 }),
     prisma.cardTransfer.findFirst({ where: { saverId: s.id }, orderBy: { createdAt: 'desc' }, select: { reference: true, payments: true, perPayment: true, total: true, firstDate: true, lastDate: true, status: true, reviewNote: true, createdAt: true } }),
+    prisma.saverPhoto.findUnique({ where: { saverId: s.id }, select: { updatedAt: true } }),
   ])
   const pos = position(s.planAmount, money.get(s.id)!)
   const todays = recent.filter((r) => r.createdAt >= today && r.status !== 'VOIDED' && r.method !== 'card')
@@ -347,6 +353,7 @@ export const saverDetail = async (agentUserId: string, saverId: string) => {
     id: s.id, name: u?.fullName || 'Saver', phone: shownPhone(u?.phone), noPhone: !hasPhone(u?.phone), email: u?.email || null,
     // The agent can correct the name only while the saver has no OWODE Alajo login (then the name is theirs).
     canFixName: !u?.password,
+    hasPhoto: !!photo, photoAt: photo?.updatedAt || null,
     card: card ? { ...card, at: card.createdAt } : null,
     address: s.address, occupation: s.occupation, area: s.area,
     planAmount: s.planAmount, frequency: s.frequency,
@@ -370,6 +377,7 @@ export const registerSaver = async (agentUserId: string, b: any) => {
   if (planAmount < 50 || planAmount > 1_000_000) throw new FieldError('Plan amount must be between NGN 50 and NGN 1,000,000')
   const frequency = String(b?.frequency || 'daily').toLowerCase()
   if (!FREQUENCIES.includes(frequency)) throw new FieldError('Choose daily, weekly or monthly')
+  const photo = b?.photo ? photoFrom(b.photo, 'a photo of the saver', MAX_SAVER_PHOTO) : null
 
   let user = await prisma.user.findUnique({ where: { phone } })
   let isNew = false
@@ -395,6 +403,7 @@ export const registerSaver = async (agentUserId: string, b: any) => {
       address: cleanText(b?.address, 160), occupation: cleanText(b?.occupation, 60), area: cleanText(b?.area, 60),
     },
   })
+  if (photo) await prisma.saverPhoto.create({ data: { saverId: saver.id, mime: photo.mime, data: photo.buf, takenBy: agent.id } })
   const per = frequency === 'daily' ? 'daily' : frequency === 'weekly' ? 'weekly' : 'monthly'
   tellSaver(user.id, 'Welcome to OWODE Ajo',
     `${firstName(agent.fullName)} has registered you for OWODE Ajo, ${naira(planAmount)} ${per}. Every payment will be confirmed to you.`,
@@ -625,7 +634,7 @@ export const adminOverview = async (adminUserId: string) => {
     prisma.cashHandover.findMany({ where: { status: 'SUBMITTED' }, orderBy: { createdAt: 'asc' }, select: { id: true, reference: true, agentId: true, expectedAmount: true, declaredAmount: true, collectionCount: true, bankName: true, depositReference: true, createdAt: true } }),
     prisma.cashWithdrawal.findMany({ where: { status: { in: ['PENDING', 'APPROVED'] } }, orderBy: { createdAt: 'asc' } }),
     prisma.cashCollection.findMany({ where: { status: 'DISPUTED' }, orderBy: { disputedAt: 'asc' } }),
-    prisma.cardTransfer.findMany({ where: { status: 'SUBMITTED' }, orderBy: { createdAt: 'asc' }, select: { id: true, reference: true, saverId: true, agentId: true, payments: true, perPayment: true, total: true, firstDate: true, lastDate: true, note: true, createdAt: true } }),
+    prisma.cardTransfer.findMany({ where: { status: 'SUBMITTED' }, orderBy: { createdAt: 'asc' }, select: { id: true, reference: true, saverId: true, agentId: true, payments: true, perPayment: true, total: true, firstDate: true, lastDate: true, note: true, createdAt: true, photoMime: true } }),
   ])
   const by = (rows: any[]) => new Map(rows.map((r) => [r.agentId, r]))
   const S = by(savers), T = by(todayRows), H = by(inHand), O = by(oldest), V = by(visits)
@@ -654,7 +663,7 @@ export const adminOverview = async (adminUserId: string) => {
     handovers: handovers.map((h) => ({ ...h, agent: nameOfAgent.get(h.agentId), short: round2(h.expectedAmount - h.declaredAmount) })),
     withdrawals: withdrawals.map((w) => ({ id: w.id, reference: w.reference, saver: saverName.get(w.saverId)?.fullName, agent: nameOfAgent.get(w.agentId), amount: w.amount, commission: w.commission, payout: w.payout, bankName: w.bankName, accountNumber: w.accountNumber, accountName: w.accountName, status: w.status, firstApprovedBy: w.firstApprovedBy, at: w.createdAt })),
     disputes: disputes.map((d) => ({ id: d.id, reference: d.reference, saver: saverName.get(d.saverId)?.fullName, agent: nameOfAgent.get(d.agentId), amount: d.amount, reason: d.disputeReason, at: d.createdAt, disputedAt: d.disputedAt, latitude: d.latitude, longitude: d.longitude })),
-    cards: cards.map((c) => ({ ...c, saver: saverName.get(c.saverId)?.fullName, agent: nameOfAgent.get(c.agentId), at: c.createdAt })),
+    cards: cards.map(({ photoMime, ...c }) => ({ ...c, hasPhoto: !!photoMime, saver: saverName.get(c.saverId)?.fullName, agent: nameOfAgent.get(c.agentId), at: c.createdAt })),
   }
 }
 
@@ -962,10 +971,32 @@ export const fixSaverDetails = async (agentUserId: string, saverId: string, b: a
 }
 
 // ---------- agent: bring in a saver's paper Ajo card ----------
-// The agent photographs the card and says how many payments are on it and the date of the last one (before
-// today: today's payment is recorded in the app as usual). OWODE checks the photo; only then are the records
-// added, so no one can add old payments that never happened. A saver's card is brought in once.
+// The agent types how long the saver has already paid on paper (daily: months and days; weekly: weeks;
+// monthly: months) and the date of the last payment (before today: today's payment is recorded in the app as
+// usual). OWODE checks it; only then are the records added, so no one can add old payments that never happened.
+// A saver's card is brought in once. A photo of the card is no longer needed (older app builds still send one).
 const MAX_CARD_PAYMENTS = 400
+export const PAYMENTS_PER_MONTH = 31 // one Ajo cycle of daily payments
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+// How many payments are already on paper, from what the agent typed. Old builds send "payments" directly.
+export const cardPayments = (frequency: string, b: any): { payments: number; how: string } => {
+  const typed = ['months', 'days', 'weeks'].some((k) => b?.[k] != null && b?.[k] !== '')
+  if (!typed) {
+    const payments = Math.trunc(Number(b?.payments))
+    return { payments, how: Number.isFinite(payments) ? plural(payments, 'payment') : '' }
+  }
+  const n = (k: string) => {
+    const v = b?.[k]
+    if (v == null || v === '') return 0
+    const x = Number(v)
+    if (!Number.isInteger(x) || x < 0 || x > 1000) throw new FieldError('Enter whole numbers for months, weeks and days')
+    return x
+  }
+  if (frequency === 'weekly') { const w = n('weeks'); return { payments: w, how: plural(w, 'week') } }
+  if (frequency === 'monthly') { const m = n('months'); return { payments: m, how: plural(m, 'month') } }
+  const m = n('months'), d = n('days')
+  return { payments: m * PAYMENTS_PER_MONTH + d, how: [m ? plural(m, 'month') : '', d ? plural(d, 'day') : ''].filter(Boolean).join(' and ') }
+}
 const addDays = (day: string, n: number) => new Date(new Date(day + 'T12:00:00+01:00').getTime() + n * DAY).toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' })
 const addMonths = (day: string, n: number) => {
   const [y, m, d] = day.split('-').map(Number)
@@ -985,8 +1016,9 @@ export const submitCard = async (agentUserId: string, saverId: string, b: any) =
   const agent = await requireAgent(agentUserId)
   await checkPin(agent, b?.pin)
   const s = await mySaver(agent.id, saverId)
-  const payments = Math.trunc(Number(b?.payments))
-  if (!Number.isFinite(payments) || payments < 1 || payments > MAX_CARD_PAYMENTS) throw new FieldError(`Enter how many payments are on the card (1 to ${MAX_CARD_PAYMENTS})`)
+  const { payments, how } = cardPayments(s.frequency, b)
+  if (!Number.isFinite(payments) || payments < 1) throw new FieldError(s.frequency === 'weekly' ? 'Enter how many weeks they have paid' : s.frequency === 'monthly' ? 'Enter how many months they have paid' : 'Enter how many months and days they have paid')
+  if (payments > MAX_CARD_PAYMENTS) throw new FieldError(`That is ${payments} payments. The most is ${MAX_CARD_PAYMENTS}; check the numbers.`)
   const perPayment = b?.perPayment != null && b?.perPayment !== '' ? toAmount(b.perPayment) : s.planAmount
   if (perPayment < 50 || perPayment > 1_000_000) throw new FieldError('The amount for each payment must be between NGN 50 and NGN 1,000,000')
   const lastDate = String(b?.lastDate || '')
@@ -995,7 +1027,7 @@ export const submitCard = async (agentUserId: string, saverId: string, b: any) =
   if (lastDate >= today) throw new FieldError('The last card payment must be before today. Record today’s payment in the app as usual.')
   const dates = cardDates(s.frequency, payments, lastDate)
   if (dates[0] < addDays(today, -800)) throw new FieldError('That goes back more than two years. Check the number of payments and the date.')
-  const photo = photoFrom(b?.photo, 'a photo of the card', MAX_SLIP_BYTES)
+  const photo = b?.photo ? photoFrom(b.photo, 'a photo of the card', MAX_SLIP_BYTES) : null
   const [open, firstApp] = await Promise.all([
     prisma.cardTransfer.findFirst({ where: { saverId: s.id, status: { in: ['SUBMITTED', 'APPROVED'] } } }),
     prisma.cashCollection.findFirst({ where: { saverId: s.id, method: { not: 'card' } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
@@ -1008,12 +1040,12 @@ export const submitCard = async (agentUserId: string, saverId: string, b: any) =
   for (let i = 0; i < 3 && !row; i++) {
     try {
       row = await prisma.cardTransfer.create({
-        data: { reference: newRef('PC'), saverId: s.id, agentId: agent.id, payments, perPayment, total, firstDate: dates[0], lastDate, photoMime: photo.mime, photoData: photo.buf, note: cleanText(b?.note, 200) },
+        data: { reference: newRef('PC'), saverId: s.id, agentId: agent.id, payments, perPayment, total, firstDate: dates[0], lastDate, photoMime: photo?.mime || null, photoData: photo?.buf || null, note: cleanText([`Paid already: ${how}`, cleanText(b?.note, 150)].filter(Boolean).join('. '), 200) },
       })
     } catch (e: any) { if (e?.code !== 'P2002') throw e }
   }
   if (!row) throw new FieldError('Could not save the card. Please try again.', 500)
-  return { reference: row.reference, payments, perPayment, total, firstDate: dates[0], lastDate, status: row.status }
+  return { reference: row.reference, payments, how, perPayment, total, firstDate: dates[0], lastDate, status: row.status }
 }
 
 export const cardPhoto = async (adminUserId: string, id: string) => {
@@ -1058,4 +1090,80 @@ export const reviewCard = async (adminUserId: string, id: string, b: any) => {
     if (a?.pushToken) sendPush([a.pushToken], 'Paper card approved', `OWODE added ${r.payments} payments from card ${r.reference}.`, { type: 'card' }).catch(() => {})
   } else if (a?.pushToken) sendPush([a.pushToken], 'Paper card rejected', `Card ${r.reference} was rejected: ${note}`, { type: 'card' }).catch(() => {})
   return { reference: r.reference, status: action === 'approve' ? 'APPROVED' : 'REJECTED', payments: r.payments, total: r.total }
+}
+
+// ---------- saver photos and OLCB (OWODE Local Contributors Database) ----------
+const MAX_SAVER_PHOTO = 1_500_000
+const photoOut = (p: { mime: string; data: any; updatedAt: Date } | null) => {
+  if (!p) throw new FieldError('No photo yet', 404)
+  return { mime: p.mime, data: Buffer.from(p.data).toString('base64'), at: p.updatedAt }
+}
+
+// The agent takes (or retakes) a photo of one of their savers.
+export const setSaverPhoto = async (agentUserId: string, saverId: string, b: any) => {
+  const agent = await requireAgent(agentUserId)
+  const s = await mySaver(agent.id, saverId)
+  const photo = photoFrom(b?.photo, 'a photo of the saver', MAX_SAVER_PHOTO)
+  const row = await prisma.saverPhoto.upsert({
+    where: { saverId: s.id },
+    create: { saverId: s.id, mime: photo.mime, data: photo.buf, takenBy: agent.id },
+    update: { mime: photo.mime, data: photo.buf, takenBy: agent.id },
+    select: { updatedAt: true },
+  })
+  return { saverId: s.id, hasPhoto: true, photoAt: row.updatedAt }
+}
+
+export const saverPhotoForAgent = async (agentUserId: string, saverId: string) => {
+  const agent = await requireAgent(agentUserId)
+  const s = await mySaver(agent.id, saverId)
+  return photoOut(await prisma.saverPhoto.findUnique({ where: { saverId: s.id }, select: { mime: true, data: true, updatedAt: true } }))
+}
+
+export const saverPhotoForAdmin = async (adminUserId: string, saverId: string) => {
+  await requireAdmin(adminUserId)
+  return photoOut(await prisma.saverPhoto.findUnique({ where: { saverId: String(saverId || '') }, select: { mime: true, data: true, updatedAt: true } }))
+}
+
+// Every Owodeexpress contributor: name, occupation, address, agent and whether there's a photo. Search by
+// name, phone, occupation, address or area; filter by agent or "no photo yet". 50 a page, newest first.
+export const olcb = async (adminUserId: string, q: any) => {
+  await requireAdmin(adminUserId)
+  const PAGE = 50
+  const page = Math.max(1, Math.min(1000, Math.trunc(Number(q?.page)) || 1))
+  const text = cleanText(q?.q, 60)
+  const agentId = cleanText(q?.agent, 60)
+  const photo = q?.photo === 'yes' || q?.photo === 'no' ? q.photo : null
+  const where: any = {}
+  if (agentId) where.agentId = agentId
+  if (photo === 'yes') where.photo = { isNot: null }
+  if (photo === 'no') where.photo = { is: null }
+  if (text) {
+    const like = { contains: text, mode: 'insensitive' as const }
+    const users = await prisma.user.findMany({ where: { role: 'CONTRIBUTOR', OR: [{ fullName: like }, { phone: { contains: text.replace(/\s+/g, '') } }] }, select: { id: true }, take: 2000 })
+    where.OR = [{ userId: { in: users.map((u) => u.id) } }, { occupation: like }, { address: like }, { area: like }]
+  }
+  const [total, withPhoto, rows, agents] = await Promise.all([
+    prisma.cashSaver.count({ where }),
+    prisma.saverPhoto.count(),
+    prisma.cashSaver.findMany({
+      where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE, take: PAGE,
+      select: { id: true, userId: true, agentId: true, occupation: true, address: true, area: true, planAmount: true, frequency: true, isActive: true, createdAt: true, photo: { select: { updatedAt: true } } },
+    }),
+    prisma.user.findMany({ where: { role: 'AGENT' }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } }),
+  ])
+  const us = await prisma.user.findMany({ where: { id: { in: rows.map((r) => r.userId) } }, select: { id: true, fullName: true, phone: true } })
+  const U = new Map(us.map((u) => [u.id, u]))
+  const A = new Map(agents.map((a) => [a.id, a.fullName]))
+  const all = await prisma.cashSaver.count()
+  return {
+    total, page, pages: Math.max(1, Math.ceil(total / PAGE)),
+    counts: { contributors: all, withPhoto, noPhoto: all - withPhoto },
+    agents: agents.map((a) => ({ id: a.id, name: a.fullName })),
+    contributors: rows.map((r) => ({
+      id: r.id, name: U.get(r.userId)?.fullName || 'Saver', phone: shownPhone(U.get(r.userId)?.phone), noPhone: !hasPhone(U.get(r.userId)?.phone),
+      occupation: r.occupation, address: r.address, area: r.area, agent: A.get(r.agentId) || null, agentId: r.agentId,
+      planAmount: r.planAmount, frequency: r.frequency, isActive: r.isActive, joined: r.createdAt,
+      hasPhoto: !!r.photo, photoAt: r.photo?.updatedAt || null,
+    })),
+  }
 }

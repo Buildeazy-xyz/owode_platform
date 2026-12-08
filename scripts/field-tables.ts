@@ -7,7 +7,7 @@ import { Client } from 'pg'
 import * as fs from 'fs'
 import * as path from 'path'
 
-const TABLES = ['CashSaver', 'CashHandover', 'CashCollection', 'FieldVisit', 'CashWithdrawal', 'AgentShift', 'AgentPing', 'CardTransfer', 'SaverFix']
+const TABLES = ['CashSaver', 'CashHandover', 'CashCollection', 'FieldVisit', 'CashWithdrawal', 'AgentShift', 'AgentPing', 'CardTransfer', 'SaverFix', 'SaverPhoto']
 
 const main = async () => {
   const url = process.env.DATABASE_URL

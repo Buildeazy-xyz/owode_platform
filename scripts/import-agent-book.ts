@@ -54,7 +54,8 @@ const main = async () => {
         prisma.cashCollection.count({ where: { saverId: s.id } }), prisma.fieldVisit.count({ where: { saverId: s.id } }),
         prisma.cashWithdrawal.count({ where: { saverId: s.id } }), prisma.cardTransfer.count({ where: { saverId: s.id } }), prisma.saverFix.count({ where: { saverId: s.id } }),
       ])
-      if (c + v + w + k + f) busy.add(s.userId)
+      const ph = await prisma.saverPhoto.count({ where: { saverId: s.id } }).catch(() => 1)
+      if (c + v + w + k + f + ph) busy.add(s.userId)
     }
     const removable = users.filter((u) => !busy.has(u.id))
     console.log(`${removable.length} savers from this book can be removed; ${busy.size} kept because they already have records.`)

@@ -7,6 +7,7 @@ const TZ = 'Africa/Lagos'
 const lagosDate = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ }) // YYYY-MM-DD
 export const shortName = (full?: string | null) => {
   const p = String(full || '').trim().split(/\s+/).filter(Boolean)
+  if (p.length > 1 && /^agent$/i.test(p[0])) p.shift() // "AGENT MARY" is Mary; "Agent" is her title
   return p.length ? p[0] + (p[1] ? ' ' + p[1][0].toUpperCase() + '.' : '') : 'Member'
 }
 

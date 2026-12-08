@@ -308,6 +308,7 @@ model CashSaver {
   withdrawals   CashWithdrawal[]
   cards         CardTransfer[]
   fixes         SaverFix[]
+  photo         SaverPhoto?
 
   @@index([agentId])
 }
@@ -503,4 +504,17 @@ model SaverFix {
 
   @@index([agentId, createdAt])
   @@index([saverId])
+}
+
+// The saver's own photo, taken by their agent (for OLCB, the OWODE Local Contributors Database).
+// Kept apart from CashSaver so lists of savers never load the picture.
+model SaverPhoto {
+  saverId   String    @id
+  mime      String
+  data      Bytes
+  takenBy   String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  saver     CashSaver @relation(fields: [saverId], references: [id], onDelete: Cascade)
 }
