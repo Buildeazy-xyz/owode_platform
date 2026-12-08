@@ -84,9 +84,13 @@ const requireAdmin = async (userId: string) => {
   if (!u || u.role !== 'ADMIN') throw new FieldError('Admins only', 403)
   return u
 }
+// OWODE staff can save too, but never through themselves: an agent can't collect, record or pay out their own
+// savings, and an admin can't approve their own card or withdrawal. Another agent or admin has to do it.
+const OWN_SAVINGS = 'You can’t handle your own savings. Another OWODE agent must collect from you.'
 const mySaver = async (agentId: string, saverId: string) => {
   const s = await prisma.cashSaver.findUnique({ where: { id: String(saverId || '') } })
   if (!s || s.agentId !== agentId) throw new FieldError('Saver not found', 404)
+  if (s.userId === agentId) throw new FieldError(OWN_SAVINGS, 403)
   if (!s.isActive) throw new FieldError('This saver has been switched off', 400)
   return s
 }
@@ -382,7 +386,7 @@ export const registerSaver = async (agentUserId: string, b: any) => {
   let user = await prisma.user.findUnique({ where: { phone } })
   let isNew = false
   if (user) {
-    if (user.role !== 'CONTRIBUTOR') throw new FieldError('That number belongs to an OWODE staff account')
+    if (user.id === agent.id) throw new FieldError('You can’t add yourself as your own saver. Another OWODE agent must add you.', 403)
     const existing = await prisma.cashSaver.findUnique({ where: { userId: user.id } })
     if (existing) {
       throw new FieldError(existing.agentId === agent.id ? 'This person is already one of your savers' : 'This person is already saving with another OWODE agent. Ask OWODE to move them to you.', 409)
@@ -703,6 +707,8 @@ export const reviewWithdrawal = async (adminUserId: string, id: string, b: any) 
   const twoAdmins = process.env.FIELD_PAYOUT_TWO_ADMINS === 'true'
   const w = await prisma.cashWithdrawal.findUnique({ where: { id: String(id || '') } })
   if (!w) throw new FieldError('Withdrawal not found', 404)
+  const ws = await prisma.cashSaver.findUnique({ where: { id: w.saverId }, select: { userId: true } })
+  if (ws?.userId === admin.id) throw new FieldError('This is your own withdrawal. Another admin must handle it.', 403)
   if (!['PENDING', 'APPROVED'].includes(w.status)) throw new FieldError('This withdrawal was already ' + w.status.toLowerCase(), 409)
   const now = new Date()
   let data: any
@@ -750,6 +756,7 @@ export const moveSaver = async (adminUserId: string, saverId: string, b: any) =>
   if (!to || to.role !== 'AGENT') throw new FieldError('Pick an agent')
   const s = await prisma.cashSaver.findUnique({ where: { id: String(saverId || '') } })
   if (!s) throw new FieldError('Saver not found', 404)
+  if (s.userId === to.id) throw new FieldError('An agent can’t collect their own savings. Pick a different agent.', 409)
   await prisma.cashSaver.update({ where: { id: s.id }, data: { agentId: to.id } })
   return { saverId: s.id, agent: to.fullName }
 }
@@ -766,7 +773,8 @@ export const createAgent = async (adminUserId: string, b: any) => {
   if (existing) {
     if (existing.role === 'AGENT') throw new FieldError('This number is already an agent', 409)
     if (existing.role !== 'CONTRIBUTOR') throw new FieldError('That number belongs to another staff account', 409)
-    if (await prisma.cashSaver.findUnique({ where: { userId: existing.id } })) throw new FieldError('This number is a saver with an agent. Use a different number for the agent.', 409)
+    const own = await prisma.cashSaver.findUnique({ where: { userId: existing.id }, select: { agentId: true } })
+    if (own && own.agentId === existing.id) throw new FieldError('An agent can’t collect their own savings.', 409)
     const w = await prisma.wallet.findUnique({ where: { userId: existing.id } })
     if (w && w.balance > 0) throw new FieldError('This OWODE account has money in its wallet. Use a different number for the agent.', 409)
     await prisma.user.update({ where: { id: existing.id }, data: { role: 'AGENT', fullName } })
@@ -1064,6 +1072,8 @@ export const reviewCard = async (adminUserId: string, id: string, b: any) => {
   const r = await prisma.$transaction(async (tx) => {
     const c = await tx.cardTransfer.findUnique({ where: { id: String(id || '') }, select: { id: true, reference: true, saverId: true, agentId: true, payments: true, perPayment: true, total: true, lastDate: true, status: true } })
     if (!c) throw new FieldError('Card not found', 404)
+    const cs = await tx.cashSaver.findUnique({ where: { id: c.saverId }, select: { userId: true } })
+    if (cs?.userId === admin.id) throw new FieldError('This is your own paper card. Another admin must check it.', 403)
     if (c.status !== 'SUBMITTED') throw new FieldError('This card was already ' + c.status.toLowerCase(), 409)
     const done = await tx.cardTransfer.updateMany({ where: { id: c.id, status: 'SUBMITTED' }, data: { status: action === 'approve' ? 'APPROVED' : 'REJECTED', reviewedBy: admin.id, reviewedAt: new Date(), reviewNote: note } })
     if (done.count !== 1) throw new FieldError('Someone else just reviewed this', 409)
