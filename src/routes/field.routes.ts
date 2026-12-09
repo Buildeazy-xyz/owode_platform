@@ -55,6 +55,7 @@ router.get('/admin/agents/:id/day', protect, run((req) => F.adminAgentDay(uid(re
 router.get('/admin/shifts/:id/selfie', protect, run((req) => F.shiftSelfie(uid(req), req.params.id)))
 router.get('/admin/cards/:id/photo', protect, run((req) => F.cardPhoto(uid(req), req.params.id)))
 router.get('/admin/olcb', protect, run((req) => F.olcb(uid(req), req.query)))
+router.post('/admin/whatsapp-test', protect, run((req) => F.whatsappTest(uid(req))))
 router.get('/admin/savers/:id/photo', protect, run((req) => F.saverPhotoForAdmin(uid(req), req.params.id)))
 router.post('/admin/cards/:id/review', protect, run((req) => F.reviewCard(uid(req), req.params.id, req.body)))
 router.get('/admin/map-config', protect, run((req) => F.mapConfig(uid(req))))

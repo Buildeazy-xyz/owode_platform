@@ -8,6 +8,7 @@
 import crypto from 'crypto'
 import { prisma } from '../config/database'
 import { toAmount } from '../utils/money'
+import { alertAdmins } from './whatsapp.service'
 import { sendPush } from '../utils/push'
 import { sendSMS } from './notification.service'
 import { verifyTransactionPinOrThrow } from '../utils/pinGuard'
@@ -561,7 +562,7 @@ export const requestWithdrawal = async (agentUserId: string, b: any) => {
   if (accountNumber.length !== 10) throw new FieldError('Enter the 10-digit account number')
   if (!accountName) throw new FieldError('Enter the account name')
 
-  return prisma.$transaction(async (tx) => {
+  const r = await prisma.$transaction(async (tx) => {
     // Lock the saver row so two requests can't both spend the same balance.
     await tx.$queryRaw`SELECT 1 FROM "CashSaver" WHERE "id" = ${s.id} FOR UPDATE`
     const open = await tx.cashWithdrawal.count({ where: { saverId: s.id, status: { in: ['PENDING', 'APPROVED'] } } })
@@ -583,6 +584,43 @@ export const requestWithdrawal = async (agentUserId: string, b: any) => {
     await tx.cashSaver.update({ where: { id: s.id }, data: { bankName, accountNumber, accountName } })
     return { reference: w.reference, amount: w.amount, commission: w.commission, payout: w.payout }
   })
+  // Tell the admins on WhatsApp straight away; never holds up or fails the agent's request.
+  void tellAdminsWithdrawal(agent.fullName, s.userId, r, bankName, accountNumber)
+  return r
+}
+
+const DASHBOARD = (process.env.DASHBOARD_URL || 'https://owodeagent.com').replace(/\/+$/, '')
+const tellAdminsWithdrawal = async (agentName: string, saverUserId: string, r: { reference: string; amount: number; commission: number; payout: number }, bankName: string, accountNumber: string) => {
+  try {
+    const u = await prisma.user.findUnique({ where: { id: saverUserId }, select: { fullName: true } })
+    const agent = firstName(agentName), saver = u?.fullName || 'a saver'
+    await alertAdmins({
+      title: 'OWODE: withdrawal request',
+      lines: [
+        `Agent: ${agent}`,
+        `Saver: ${saver}`,
+        `Amount: ${naira(r.amount)}` + (r.commission > 0 ? ` (pay ${naira(r.payout)} after ${naira(r.commission)} commission)` : ''),
+        `Bank: ${bankName} ****${accountNumber.slice(-4)}`,
+        `Ref: ${r.reference}`,
+      ],
+      link: `${DASHBOARD}/dashboard/agents?tab=withdrawals`,
+      template: { params: [agent, saver, naira(r.amount), r.reference] },
+    })
+  } catch (e: any) {
+    console.error('❌ WhatsApp withdrawal alert:', e?.message || e)
+  }
+}
+
+// Admin: send a test WhatsApp to every admin on the list, to check the setup.
+export const whatsappTest = async (adminUserId: string) => {
+  const admin = await requireAdmin(adminUserId)
+  const r = await alertAdmins({
+    title: 'OWODE: WhatsApp alerts are working',
+    lines: [`Test sent by ${firstName(admin.fullName)}. You will get a message like this when an agent asks for a withdrawal.`],
+    template: { params: ['Test', 'Test saver', naira(0), 'TEST'] },
+  })
+  if (!r.ready) throw new FieldError('WhatsApp alerts are not set up yet. Add WHATSAPP_PROVIDER and WHATSAPP_ADMINS on Render.', 400)
+  return r
 }
 
 // ---------- the saver (OWODE Alajo account) ----------
