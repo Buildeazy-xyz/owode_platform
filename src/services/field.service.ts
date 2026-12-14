@@ -611,7 +611,79 @@ export const requestWithdrawal = async (agentUserId: string, b: any) => {
   })
   // Tell the admins on WhatsApp straight away; never holds up or fails the agent's request.
   void tellAdminsWithdrawal(agent.fullName, s.userId, r, bankName, accountNumber)
+  // The payout code goes to the contributor's own phone, never to the agent.
+  if (payoutCodeOn()) await sendPayoutCode(r.reference).catch((e) => console.error('❌ payout code:', e?.message || e))
   return r
+}
+
+// ---------- payout code ----------
+// No withdrawal is approved or paid until an admin enters the code that went to the contributor's phone.
+// Contributors with no phone: the code goes to the admins, who must see or call the contributor first.
+const payoutCodeOn = () => process.env.FIELD_PAYOUT_CODE !== 'off'
+const CODE_HOURS = 72
+const MAX_CODE_SENDS = 5
+const MAX_CODE_TRIES = 5
+const codeHashOf = (withdrawalId: string, code: string) => crypto.createHash('sha256').update(withdrawalId + ':' + code).digest('hex')
+const SUPPORT = process.env.SUPPORT_PHONE || ''
+
+const sendPayoutCode = async (reference: string) => {
+  const w = await prisma.cashWithdrawal.findUnique({ where: { reference } })
+  if (!w) throw new FieldError('Withdrawal not found', 404)
+  if (w.confirmedAt) throw new FieldError('Already confirmed', 409)
+  if (!['PENDING', 'APPROVED'].includes(w.status)) throw new FieldError('This withdrawal was already ' + w.status.toLowerCase(), 409)
+  if (w.codeSends >= MAX_CODE_SENDS) throw new FieldError('The code has been sent too many times. Decline this withdrawal and ask the agent to start again.', 429)
+  const cs = await prisma.cashSaver.findUnique({ where: { id: w.saverId }, select: { userId: true } })
+  const u = cs ? await prisma.user.findUnique({ where: { id: cs.userId }, select: { fullName: true, phone: true } }) : null
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
+  const toSaver = hasPhone(u?.phone)
+  const now = new Date()
+  await prisma.cashWithdrawal.update({
+    where: { id: w.id },
+    data: { codeHash: codeHashOf(w.id, code), codeTo: toSaver ? 'saver' : 'admins', codeSentAt: now, codeExpiresAt: new Date(now.getTime() + CODE_HOURS * 3_600_000), codeSends: { increment: 1 }, codeTries: 0 },
+  })
+  const where = `${w.bankName} ****${w.accountNumber.slice(-4)}`
+  if (toSaver) {
+    await sendSMS({
+      to: u!.phone,
+      message: `OWODE: A withdrawal of ${naira(w.amount)} to ${where} was requested for you. Code ${code}. Give it only to OWODE staff when they call you. Did not ask for this? ${SUPPORT ? 'Call ' + SUPPORT : 'Tell OWODE now'}.`,
+    })
+  } else {
+    const admins = await prisma.user.findMany({ where: { role: 'ADMIN', isActive: true }, select: { phone: true } })
+    for (const a of admins)
+      if (hasPhone(a.phone))
+        await sendSMS({ to: a.phone, message: `OWODE: Withdrawal ${w.reference} for ${u?.fullName || 'a contributor'} (no phone), ${naira(w.amount)} to ${where}. Code ${code}. Enter it only after you have seen or called the contributor.` }).catch(() => {})
+  }
+  return { reference: w.reference, sentTo: toSaver ? 'saver' : 'admins' }
+}
+
+export const resendPayoutCode = async (adminUserId: string, id: string) => {
+  await requireAdmin(adminUserId)
+  const w = await prisma.cashWithdrawal.findUnique({ where: { id: String(id || '') }, select: { reference: true } })
+  if (!w) throw new FieldError('Withdrawal not found', 404)
+  return sendPayoutCode(w.reference)
+}
+
+export const confirmPayoutCode = async (adminUserId: string, id: string, b: any) => {
+  const admin = await requireAdmin(adminUserId)
+  const w = await prisma.cashWithdrawal.findUnique({ where: { id: String(id || '') } })
+  if (!w) throw new FieldError('Withdrawal not found', 404)
+  if (w.confirmedAt) return { reference: w.reference, confirmed: true }
+  const ws = await prisma.cashSaver.findUnique({ where: { id: w.saverId }, select: { userId: true } })
+  if (ws?.userId === admin.id) throw new FieldError('This is your own withdrawal. Another admin must handle it.', 403)
+  if (!['PENDING', 'APPROVED'].includes(w.status)) throw new FieldError('This withdrawal was already ' + w.status.toLowerCase(), 409)
+  if (!w.codeHash || !w.codeExpiresAt) throw new FieldError('No code has been sent yet. Tap “Send code”.', 409)
+  if (w.codeExpiresAt.getTime() < Date.now()) throw new FieldError('This code has expired. Tap “Send new code”.', 409)
+  if (w.codeTries >= MAX_CODE_TRIES) throw new FieldError('Too many wrong codes. Tap “Send new code”.', 429)
+  const code = String(b?.code || '').replace(/\D/g, '')
+  if (code.length !== 6) throw new FieldError('Enter the 6-digit code')
+  const a = Buffer.from(codeHashOf(w.id, code)), e = Buffer.from(w.codeHash)
+  if (a.length !== e.length || !crypto.timingSafeEqual(a, e)) {
+    await prisma.cashWithdrawal.update({ where: { id: w.id }, data: { codeTries: { increment: 1 } } })
+    const left = MAX_CODE_TRIES - w.codeTries - 1
+    throw new FieldError(left > 0 ? `Wrong code. ${left} tr${left === 1 ? 'y' : 'ies'} left.` : 'Wrong code. Tap “Send new code”.', 400)
+  }
+  await prisma.cashWithdrawal.update({ where: { id: w.id }, data: { confirmedAt: new Date(), confirmedBy: admin.id, codeHash: null } })
+  return { reference: w.reference, confirmed: true }
 }
 
 const DASHBOARD = (process.env.DASHBOARD_URL || 'https://owodeagent.com').replace(/\/+$/, '')
@@ -729,7 +801,9 @@ export const adminOverview = async (adminUserId: string) => {
     },
     agents: list,
     handovers: handovers.map((h) => ({ ...h, agent: nameOfAgent.get(h.agentId), short: round2(h.expectedAmount - h.declaredAmount) })),
-    withdrawals: withdrawals.map((w) => ({ id: w.id, reference: w.reference, saver: saverName.get(w.saverId)?.fullName, agent: nameOfAgent.get(w.agentId), amount: w.amount, commission: w.commission, payout: w.payout, bankName: w.bankName, accountNumber: w.accountNumber, accountName: w.accountName, status: w.status, firstApprovedBy: w.firstApprovedBy, at: w.createdAt })),
+    withdrawals: withdrawals.map((w) => ({ id: w.id, reference: w.reference, saver: saverName.get(w.saverId)?.fullName, agent: nameOfAgent.get(w.agentId), amount: w.amount, commission: w.commission, payout: w.payout, bankName: w.bankName, accountNumber: w.accountNumber, accountName: w.accountName, status: w.status, firstApprovedBy: w.firstApprovedBy, at: w.createdAt,
+      codeOn: payoutCodeOn(), codeTo: w.codeTo, codeSentAt: w.codeSentAt, codeExpired: !!w.codeExpiresAt && w.codeExpiresAt.getTime() < Date.now(), confirmedAt: w.confirmedAt,
+      saverPhone: shownPhone(saverName.get(w.saverId)?.phone) })),
     disputes: disputes.map((d) => ({ id: d.id, reference: d.reference, saver: saverName.get(d.saverId)?.fullName, agent: nameOfAgent.get(d.agentId), amount: d.amount, reason: d.disputeReason, at: d.createdAt, disputedAt: d.disputedAt, latitude: d.latitude, longitude: d.longitude })),
     cards: cards.map(({ photoMime, ...c }) => ({ ...c, hasPhoto: !!photoMime, saver: saverName.get(c.saverId)?.fullName, agent: nameOfAgent.get(c.agentId), at: c.createdAt })),
   }
@@ -780,6 +854,8 @@ export const reviewWithdrawal = async (adminUserId: string, id: string, b: any) 
     const reason = cleanText(b?.reason, 300)
     if (!reason) throw new FieldError('Say why it is declined')
     data = { status: 'REJECTED', rejectedBy: admin.id, rejectedAt: now, rejectReason: reason }
+  } else if (payoutCodeOn() && !w.confirmedAt) {
+    throw new FieldError('Enter the contributor’s payout code first. It proves they asked for this withdrawal.', 409)
   } else if (action === 'approve' || (action === 'paid' && twoAdmins && w.status === 'PENDING')) {
     if (w.status === 'APPROVED') throw new FieldError('Already approved. A different admin now marks it paid.', 409)
     data = { status: 'APPROVED', firstApprovedBy: admin.id, firstApprovedAt: now }

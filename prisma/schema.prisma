@@ -411,6 +411,16 @@ model CashWithdrawal {
   rejectedBy          String?
   rejectedAt          DateTime?
   rejectReason        String?
+  // Payout code: sent to the contributor's phone (or to the admins if they have no phone). An admin must
+  // enter it before the withdrawal can be approved or paid.
+  codeHash            String?
+  codeTo              String?   // "saver" | "admins"
+  codeSentAt          DateTime?
+  codeExpiresAt       DateTime?
+  codeSends           Int       @default(0)
+  codeTries           Int       @default(0)
+  confirmedAt         DateTime?
+  confirmedBy         String?
   createdAt           DateTime  @default(now())
 
   saver               CashSaver @relation(fields: [saverId], references: [id])
