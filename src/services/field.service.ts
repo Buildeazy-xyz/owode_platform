@@ -21,6 +21,16 @@ export class FieldError extends Error {
 export const CYCLE = 31
 const MAX_COLLECTION = 500_000
 const MAX_SLIP_BYTES = 3 * 1024 * 1024
+// Cash limit: an agent holding this much cash, or holding cash for longer than this, can't record more cash
+// until they hand in. Bank transfers still work. Change with AGENT_CASH_LIMIT / AGENT_CASH_HOURS on Render.
+export const CASH_LIMIT = Number(process.env.AGENT_CASH_LIMIT) || 50_000
+export const CASH_HOURS = Number(process.env.AGENT_CASH_HOURS) || 48
+export const cashRule = (held: number, since: Date | null, now = Date.now()) => {
+  const dueBy = since ? new Date(since.getTime() + CASH_HOURS * 3_600_000) : null
+  const overAmount = held > 0 && held >= CASH_LIMIT
+  const overTime = held > 0 && !!dueBy && now > dueBy.getTime()
+  return { limit: CASH_LIMIT, hours: CASH_HOURS, blocked: overAmount || overTime, overAmount, overTime, dueBy }
+}
 const FREQUENCIES = ['daily', 'weekly', 'monthly']
 export const NO_PAYMENT_REASONS: Record<string, string> = {
   no_money: 'No money today',
@@ -330,6 +340,7 @@ export const agentHome = async (agentUserId: string) => {
     agent: { id: agent.id, name: agent.fullName, phone: agent.phone, hasPin: !!agent.transactionPin },
     today: { count: todayRows.length, total: round2(todayRows.reduce((t, r) => t + r.amount, 0)), noPayment: visitsToday.length, toVisit: list.filter((x) => !x.paidToday && !x.noPaymentToday && x.due).length },
     cashInHand: round2(inHand._sum.amount || 0), cashCount: inHand._count._all, cashSince: inHand._min.createdAt,
+    cashRule: cashRule(round2(inHand._sum.amount || 0), inHand._min.createdAt),
     handoversWaiting: pendingHandovers.map((h) => ({ reference: h.reference, amount: h.declaredAmount, at: h.createdAt })),
     allTimeTotal: round2(allTime._sum.amount || 0),
     saverCount: savers.length,
@@ -435,6 +446,20 @@ export const recordCollection = async (agentUserId: string, b: any) => {
   const amount = toAmount(b?.amount)
   if (amount > MAX_COLLECTION) throw new FieldError(`One payment can’t be more than ${naira(MAX_COLLECTION)}. Check the amount.`)
   const method = b?.method === 'bank_transfer' ? 'bank_transfer' : 'cash'
+  // Live cash payments stop once the agent is over the cash limit. Payments saved offline earlier (late) still
+  // go through: that cash was already taken, so the record must not be lost.
+  if (method === 'cash' && !late) {
+    const held = await prisma.cashCollection.aggregate({ where: { agentId: agent.id, method: 'cash', status: { not: 'VOIDED' }, handoverId: null }, _sum: { amount: true }, _min: { createdAt: true } })
+    const cash = round2(held._sum.amount || 0)
+    const rule = cashRule(cash, held._min.createdAt)
+    if (rule.blocked)
+      throw new FieldError(
+        rule.overAmount
+          ? `You are holding ${naira(cash)} cash. Hand it in to OWODE before you collect more cash. Bank transfers still work.`
+          : `You have held cash since ${shortDate(held._min.createdAt!)} (${naira(cash)}). Hand it in to OWODE before you collect more cash. Bank transfers still work.`,
+        403,
+      )
+  }
   const bankReference = cleanText(b?.bankReference, 60)
   if (method === 'bank_transfer' && !bankReference) throw new FieldError('Enter the transfer reference')
   const dt = b?.deviceTime ? new Date(b.deviceTime) : null
@@ -692,6 +717,7 @@ export const adminOverview = async (adminUserId: string) => {
     todayTotal: round2(T.get(a.id)?._sum.amount || 0), todayCount: T.get(a.id)?._count._all || 0,
     noPaymentToday: V.get(a.id)?._count._all || 0,
     cashInHand: round2(H.get(a.id)?._sum.amount || 0), cashSince: H.get(a.id)?._min.createdAt || null,
+    cashBlocked: cashRule(round2(H.get(a.id)?._sum.amount || 0), H.get(a.id)?._min.createdAt || null).blocked,
     lastConfirmedHandIn: O.get(a.id)?._max.createdAt || null,
   })).sort((a, b) => b.cashInHand - a.cashInHand)
   return {
