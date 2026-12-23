@@ -389,6 +389,28 @@ model CashHandover {
   @@index([status])
 }
 
+// Money check: what OWODE owes its Owodeexpress contributors against the bank balance an admin typed in.
+// The figures are frozen when the check is saved, so an old check never changes.
+model MoneyCheck {
+  id             String   @id @default(uuid())
+  bankBalance    Float
+  owed           Float // to contributors, after OWODE's commission
+  withAgents     Float // cash agents had not handed in
+  handInsWaiting Float // hand-ins not confirmed yet (what they should come to)
+  shortHandIns   Float // confirmed hand-ins: how much less was paid in than collected
+  overpaid       Float // paid out to contributors above what they had saved
+  shouldBeInBank Float
+  gap            Float // bankBalance - shouldBeInBank: below 0 means money is missing
+  contributors   Int
+  noCard         Int // contributors with no paper card added, so "owed" may be too low
+  note           String?
+  createdBy      String
+  createdByName  String
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+}
+
 // A saver taking money out of their Cash Ajọ. OWODE pays it by bank transfer by hand.
 model CashWithdrawal {
   id                  String    @id @default(uuid())

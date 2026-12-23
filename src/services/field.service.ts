@@ -90,7 +90,7 @@ export const requireAgent = async (userId: string) => {
   if (!u.isActive) throw new FieldError('This agent account is switched off. Contact OWODE.', 403)
   return u
 }
-const requireAdmin = async (userId: string) => {
+export const requireAdmin = async (userId: string) => {
   const u = await prisma.user.findUnique({ where: { id: userId } })
   if (!u || u.role !== 'ADMIN') throw new FieldError('Admins only', 403)
   return u
@@ -114,7 +114,7 @@ type Money = {
   collected: number; payments: number; disputed: number; lastPaidAt: Date | null
   withdrawn: number; cyclesCharged: number; openWithdrawal: boolean
 }
-const emptyMoney = (): Money => ({ collected: 0, payments: 0, disputed: 0, lastPaidAt: null, withdrawn: 0, cyclesCharged: 0, openWithdrawal: false })
+export const emptyMoney = (): Money => ({ collected: 0, payments: 0, disputed: 0, lastPaidAt: null, withdrawn: 0, cyclesCharged: 0, openWithdrawal: false })
 
 export const moneyFor = async (saverIds: string[]) => {
   const out = new Map<string, Money>(saverIds.map((id) => [id, emptyMoney()]))

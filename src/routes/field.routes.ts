@@ -3,6 +3,7 @@
 import { Router, Response } from 'express'
 import { protect } from '../middleware/auth.middleware'
 import * as F from '../services/field.service'
+import * as M from '../services/money-check.service'
 
 const router = Router()
 
@@ -60,6 +61,8 @@ router.get('/admin/olcb', protect, run((req) => F.olcb(uid(req), req.query)))
 router.post('/admin/whatsapp-test', protect, run((req) => F.whatsappTest(uid(req))))
 router.get('/admin/savers/:id/photo', protect, run((req) => F.saverPhotoForAdmin(uid(req), req.params.id)))
 router.post('/admin/cards/:id/review', protect, run((req) => F.reviewCard(uid(req), req.params.id, req.body)))
+router.get('/admin/money', protect, run((req) => M.moneyCheck(uid(req))))
+router.post('/admin/money', protect, run((req) => M.saveMoneyCheck(uid(req), req.body), 201))
 router.get('/admin/map-config', protect, run((req) => F.mapConfig(uid(req))))
 
 export default router
